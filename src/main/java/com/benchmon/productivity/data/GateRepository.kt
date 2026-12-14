@@ -70,8 +70,9 @@ class GateRepository(
     suspend fun editorOptions(): GateEditorOptions = withContext(Dispatchers.IO) {
         val goals = goalDao.all()
         val byId = goals.associateBy { it.id }
+        val activeHabits = habitDao.allActive()
         GateEditorOptions(
-            habits = habitDao.allActive().map { habit ->
+            habits = activeHabits.map { habit ->
                 GateSourceOption(
                     sourceType = "habit",
                     sourceId = habit.id,
@@ -79,15 +80,37 @@ class GateRepository(
                     detail = "Habit · ${sectionTitle(habit.section)}",
                 )
             },
-            routines = habitGroupDao.all().map { group ->
-                val names = habitGroupMemberDao.habitIds(group.id)
-                    .mapNotNull { habitDao.byId(it)?.name }
-                GateSourceOption(
-                    sourceType = "routine",
-                    sourceId = group.id,
-                    label = group.name,
-                    detail = if (names.isEmpty()) "Routine · no habits" else "Routine · ${names.joinToString(", ")}",
-                )
+            routines = buildList {
+                listOf("morning" to "Morning routine", "night" to "Night routine")
+                    .forEach { (section, label) ->
+                        val names = activeHabits
+                            .filter { it.section == section }
+                            .map { it.name }
+                        add(
+                            GateSourceOption(
+                                sourceType = "section",
+                                sourceId = sectionRoutineId(section),
+                                label = label,
+                                detail = if (names.isEmpty()) {
+                                    "Routine · no habits"
+                                } else {
+                                    "Routine · ${names.joinToString(", ")}"
+                                },
+                            ),
+                        )
+                    }
+                habitGroupDao.all().forEach { group ->
+                    val names = habitGroupMemberDao.habitIds(group.id)
+                        .mapNotNull { habitDao.byId(it)?.name }
+                    add(
+                        GateSourceOption(
+                            sourceType = "routine",
+                            sourceId = group.id,
+                            label = group.name,
+                            detail = if (names.isEmpty()) "Routine · no habits" else "Routine · ${names.joinToString(", ")}",
+                        ),
+                    )
+                }
             },
             actions = goals
                 .filter { it.type == "action" && it.parentId != null && chainHasActive(it, byId) }
@@ -331,6 +354,27 @@ class GateRepository(
                     )
                 }
 
+                "section" -> {
+                    val section = sectionForRoutineId(requirement.sourceId)
+                    val activeMembers = if (section == null) {
+                        emptyList()
+                    } else {
+                        habitDao.allActive().filter { it.section == section }
+                    }
+                    GateRequirementView(
+                        requirementId = requirement.id,
+                        sourceType = "section",
+                        sourceId = requirement.sourceId,
+                        label = section?.let { "${sectionTitle(it)} routine" } ?: "Removed routine",
+                        detail = if (activeMembers.isEmpty()) {
+                            "Routine · no habits"
+                        } else {
+                            "Routine · ${activeMembers.count { it.id in checkedHabits }}/${activeMembers.size}"
+                        },
+                        satisfied = activeMembers.all { it.id in checkedHabits },
+                    )
+                }
+
                 "action" -> {
                     val action = byId[requirement.sourceId]
                     val eligible = action != null && action.type == "action" && chainHasActive(action, byId)
@@ -388,6 +432,16 @@ class GateRepository(
                 )
             }
 
+            "section" -> sectionForRoutineId(sourceId)?.let { section ->
+                val count = habitDao.allActive().count { it.section == section }
+                GateSourceOption(
+                    sourceType = "section",
+                    sourceId = sourceId,
+                    label = "${sectionTitle(section)} routine",
+                    detail = if (count == 0) "Routine · no habits" else "Routine · $count habit(s)",
+                )
+            }
+
             "action" -> goalDao.byId(sourceId)?.let { action ->
                 GateSourceOption(
                     sourceType = "action",
@@ -413,6 +467,12 @@ class GateRepository(
 
                 "routine" -> {
                     require(habitGroupDao.byId(requirement.sourceId) != null) {
+                        "Routine is no longer available"
+                    }
+                }
+
+                "section" -> {
+                    require(sectionForRoutineId(requirement.sourceId) != null) {
                         "Routine is no longer available"
                     }
                 }
@@ -466,5 +526,17 @@ class GateRepository(
         "morning" -> "Morning"
         "night" -> "Night"
         else -> "Other"
+    }
+
+    private fun sectionRoutineId(section: String): Long = when (section) {
+        "morning" -> 1L
+        "night" -> 2L
+        else -> 0L
+    }
+
+    private fun sectionForRoutineId(id: Long): String? = when (id) {
+        1L -> "morning"
+        2L -> "night"
+        else -> null
     }
 }

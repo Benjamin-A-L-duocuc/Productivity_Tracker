@@ -100,6 +100,30 @@ class GateRepositoryTest {
     }
 
     @Test
+    fun sectionRoutineRequirement_needsEveryHabitInThatSection() = runBlocking {
+        val habits = FakeHabitDao()
+        val checks = FakeHabitCheckDao()
+        val first = habits.insert(HabitEntity(name = "Stretch", section = "morning", createdAt = 1))
+        val second = habits.insert(HabitEntity(name = "Make bed", section = "morning", createdAt = 2))
+        habits.insert(HabitEntity(name = "Journal", section = "night", createdAt = 3))
+
+        val repository = repository(habitDao = habits, habitCheckDao = checks)
+        val options = repository.editorOptions()
+        assertTrue(options.routines.any { it.sourceType == "section" && it.label == "Morning routine" })
+        assertTrue(options.routines.any { it.sourceType == "section" && it.label == "Night routine" })
+        val morningRoutine = options.routines.single {
+            it.sourceType == "section" && it.label == "Morning routine"
+        }
+        val ruleId = repository.createRule("com.x", "X", listOf(morningRoutine))
+
+        checks.insert(HabitCheckEntity(habitId = first, date = date.toString(), checkedAt = 1))
+        assertFalse(repository.evaluate(ruleId)!!.allSatisfied)
+
+        checks.insert(HabitCheckEntity(habitId = second, date = date.toString(), checkedAt = 2))
+        assertTrue(repository.evaluate(ruleId)!!.allSatisfied)
+    }
+
+    @Test
     fun actionRequirement_requiresActiveParentChain() = runBlocking {
         val goals = FakeGoalDao()
         val parent = goals.insert(

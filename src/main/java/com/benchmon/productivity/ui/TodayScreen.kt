@@ -362,52 +362,181 @@ private fun FreeTimeAccordion(
     onToggleAction: (Long, Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Card(
+    ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
         ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "Free time",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Free time",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        if (goals.isEmpty()) {
+                            "Nothing queued · bank it or rest"
+                        } else {
+                            "${goals.size} goal(s) · extra focus"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                    )
+                }
                 Text(
                     if (expanded) "Hide" else "Show",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                 )
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        goals.size.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiary,
+                    )
+                }
             }
             if (expanded) {
-                Spacer(Modifier.height(8.dp))
                 if (goals.isEmpty()) {
-                    Text("No free-time goals", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "No free-time goals",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp),
+                    )
                 } else {
-                    goals.forEach { goal ->
-                        Text(goal.title, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            typeLabel(goal.type),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        goal.callout?.let { CalloutBanner(it) }
-                        goal.actions.forEach { action -> ActionRow(action, onToggleAction) }
-                        Spacer(Modifier.height(8.dp))
+                    goals.forEachIndexed { index, goal ->
+                        FreeTimeGoalBlock(goal, onToggleAction)
+                        if (index < goals.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 22.dp, end = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun FreeTimeGoalBlock(
+    goal: FreeTimeGoal,
+    onToggleAction: (Long, Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(compactPriorityBarWidth(goal.priority))
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(5.dp))
+                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = priorityAlpha(goal.priority))),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        goal.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = compactPriorityTitleSize(goal.priority),
+                    )
+                    Text(
+                        typeLabel(goal.type),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                CompactPriorityBadge(goal.priority)
+            }
+            goal.callout?.let { CalloutBanner(it) }
+            goal.actions.forEach { action ->
+                CompactActionRow(action, onToggleAction)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPriorityBadge(priority: Int) {
+    val value = priority.coerceIn(0, 10)
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f + value * 0.045f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                value.toString(),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                fontSize = (13f + value * 0.4f).sp,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Text(
+                "/10",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.65f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactActionRow(
+    action: ActionItem,
+    onToggleAction: (Long, Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggleAction(action.id, !action.checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = action.checked, onCheckedChange = null)
+        Text(action.title, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private fun compactPriorityBarWidth(priority: Int): Dp =
+    (3f + priority.coerceIn(0, 10) * 0.9f).dp
+
+private fun compactPriorityTitleSize(priority: Int) =
+    (14f + priority.coerceIn(0, 10) * 0.3f).sp
 
 @Composable
 private fun SelfMessageTile(message: String?) {

@@ -22,6 +22,7 @@ data class ActiveGoalBlock(
 data class FreeTimeGoal(
     val id: Long,
     val title: String,
+    val priority: Int,
     val type: String,
     val actions: List<ActionItem>,
     val callout: String? = null,
@@ -89,9 +90,11 @@ fun buildTodayModel(input: TodayInput): TodayModel {
         activeGoals = active.map {
             ActiveGoalBlock(it.id, it.title, it.priority ?: 0, it.type, it.actions, it.callout)
         },
-        freeTimeGoals = input.freeTimeGoals.map {
-            FreeTimeGoal(it.id, it.title, it.type, it.actions, it.callout)
-        },
+        freeTimeGoals = input.freeTimeGoals
+            .sortedWith(compareByDescending<GoalWithActions> { it.priority ?: 0 }.thenBy { it.id })
+            .map {
+                FreeTimeGoal(it.id, it.title, it.priority ?: 0, it.type, it.actions, it.callout)
+            },
         habitSections = input.habitSections,
         habitsChip = "Morning ${morning.checked}/${morning.total} · Night ${night.checked}/${night.total}",
         selfMessage = input.selfMessage,

@@ -326,7 +326,7 @@ class GateAccessibilityService : AccessibilityService() {
 
     private fun tabFor(sourceType: String): Int = when (sourceType) {
         "habit", "routine", "section" -> 3
-        else -> 0
+        else -> 2
     }
 
     private fun openTab(tab: Int) {

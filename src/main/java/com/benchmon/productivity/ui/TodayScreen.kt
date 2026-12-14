@@ -1,26 +1,34 @@
 package com.benchmon.productivity.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,9 +40,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.benchmon.productivity.domain.ActionItem
@@ -61,47 +69,227 @@ fun TodayScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Column {
-                Text(model.dateLabel, style = MaterialTheme.typography.headlineSmall)
-                Text(model.activitySummary, style = MaterialTheme.typography.bodyMedium)
+            TodayHeader(model)
+        }
+        item {
+            BigThreeCard(model.activeGoals, model.prioritySplit, onToggleAction)
+        }
+        item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                HabitsPill(model.habitsChip)
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Big 3",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(model.prioritySplit, style = MaterialTheme.typography.titleMedium)
+            NarrowSection {
+                FreeTimeAccordion(model.freeTimeGoals, onToggleAction)
             }
         }
-        items(model.activeGoals, key = { it.id }) { goal ->
-            ActiveGoalCard(goal, onToggleAction)
-        }
         item {
-            FreeTimeAccordion(model.freeTimeGoals, onToggleAction)
-        }
-        item {
-            Text(model.habitsChip, style = MaterialTheme.typography.titleMedium)
-        }
-        item {
-            SelfMessageTile(model.selfMessage)
+            NarrowSection {
+                SelfMessageTile(model.selfMessage)
+            }
         }
         model.hiatus?.let { prompt ->
             item {
-                HiatusCard(prompt, onHiatusAnswer)
+                NarrowSection {
+                    HiatusCard(prompt, onHiatusAnswer)
+                }
             }
         }
     }
 }
 
-private fun priorityFontSize(priority: Int): TextUnit = (14f + priority.coerceIn(0, 10) * 0.8f).sp
+@Composable
+private fun TodayHeader(model: TodayModel) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.tertiaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.tertiary),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(
+                model.dateLabel,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                model.activitySummary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BigThreeCard(
+    goals: List<ActiveGoalBlock>,
+    prioritySplit: String,
+    onToggleAction: (Long, Boolean) -> Unit,
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 6.dp),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Big 3",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        "Today's focus · priorities $prioritySplit",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "3",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiary,
+                    )
+                }
+            }
+
+            if (goals.isEmpty()) {
+                Text(
+                    "No active goals yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(18.dp),
+                )
+            } else {
+                goals.forEachIndexed { index, goal ->
+                    GoalFocusBlock(goal, onToggleAction)
+                    if (index < goals.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 26.dp, end = 18.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalFocusBlock(
+    goal: ActiveGoalBlock,
+    onToggleAction: (Long, Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(priorityBarWidth(goal.priority))
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = priorityAlpha(goal.priority))),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        goal.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = priorityTitleSize(goal.priority),
+                    )
+                    Text(
+                        typeLabel(goal.type),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                PriorityBadge(goal.priority)
+            }
+            goal.callout?.let { CalloutBanner(it) }
+            goal.actions.forEach { action ->
+                ActionRow(action, onToggleAction)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriorityBadge(priority: Int) {
+    val value = priority.coerceIn(0, 10)
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f + value * 0.045f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                value.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                fontSize = (16f + value * 0.5f).sp,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Text(
+                "/10",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.65f),
+            )
+        }
+    }
+}
+
+private fun priorityBarWidth(priority: Int): Dp =
+    (4f + priority.coerceIn(0, 10) * 1.2f).dp
+
+private fun priorityAlpha(priority: Int): Float =
+    0.35f + priority.coerceIn(0, 10) * 0.065f
+
+private fun priorityTitleSize(priority: Int) =
+    (16f + priority.coerceIn(0, 10) * 0.4f).sp
 
 private fun typeLabel(type: String): String = when (type) {
     "big" -> "Big"
@@ -111,47 +299,26 @@ private fun typeLabel(type: String): String = when (type) {
     else -> type
 }
 
-private fun priorityWeight(priority: Int): FontWeight = when {
-    priority >= 8 -> FontWeight.Bold
-    priority >= 5 -> FontWeight.SemiBold
-    else -> FontWeight.Medium
+@Composable
+private fun HabitsPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
 }
 
 @Composable
-private fun priorityColor(priority: Int): Color =
-    if (priority >= 8) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-
-@Composable
-private fun ActiveGoalCard(
-    goal: ActiveGoalBlock,
-    onToggleAction: (Long, Boolean) -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(goal.title, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        typeLabel(goal.type),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    goal.priority.toString(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = priorityFontSize(goal.priority),
-                    fontWeight = priorityWeight(goal.priority),
-                    color = priorityColor(goal.priority),
-                )
-            }
-            goal.callout?.let { CalloutBanner(it) }
-            goal.actions.forEach { action ->
-                ActionRow(action, onToggleAction)
-            }
+private fun NarrowSection(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth(0.9f)) {
+            content()
         }
     }
 }
@@ -167,6 +334,7 @@ private fun CalloutBanner(text: String) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
@@ -180,8 +348,7 @@ private fun ActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggleAction(action.id, !action.checked) }
-            .padding(start = 20.dp),
+            .clickable { onToggleAction(action.id, !action.checked) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = action.checked, onCheckedChange = null)
@@ -198,10 +365,10 @@ private fun FreeTimeAccordion(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
         ),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,10 +377,15 @@ private fun FreeTimeAccordion(
             ) {
                 Text(
                     "Free time",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(if (expanded) "Hide" else "Show", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    if (expanded) "Hide" else "Show",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
@@ -239,11 +411,17 @@ private fun FreeTimeAccordion(
 
 @Composable
 private fun SelfMessageTile(message: String?) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        ),
+    ) {
         Text(
             text = message ?: "Edit me",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }
 }
@@ -272,9 +450,14 @@ private fun HiatusCard(
     }
 
     val current = message
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (current != null) {

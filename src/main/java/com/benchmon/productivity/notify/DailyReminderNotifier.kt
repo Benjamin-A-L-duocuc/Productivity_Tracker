@@ -23,7 +23,7 @@ object DailyReminderNotifier {
         manager.createNotificationChannel(channel)
 
         val open = Intent(context, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_TAB, 0)
+            .putExtra(MainActivity.EXTRA_TAB, 2)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val contentIntent = PendingIntent.getActivity(
             context,

@@ -9,7 +9,7 @@ import com.benchmon.productivity.ProductivityApp
 import com.benchmon.productivity.ui.theme.ProductivityTheme
 
 class MainActivity : ComponentActivity() {
-    private val requestedTab = mutableIntStateOf(0)
+    private val requestedTab = mutableIntStateOf(2)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tabFrom(intent: Intent?): Int =
-        (intent?.getIntExtra(EXTRA_TAB, 0) ?: 0).coerceIn(0, 4)
+        (intent?.getIntExtra(EXTRA_TAB, 2) ?: 2).coerceIn(0, 4)
 
     companion object {
         const val EXTRA_TAB = "com.benchmon.productivity.extra.TAB"

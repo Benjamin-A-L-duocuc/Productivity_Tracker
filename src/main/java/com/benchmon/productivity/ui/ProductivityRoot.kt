@@ -3,8 +3,10 @@ package com.benchmon.productivity.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +29,7 @@ import com.benchmon.productivity.domain.TodayModel
 import com.benchmon.productivity.notify.DailyReminderController
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("Today", "Bank", "Achieved", "Habits", "Settings")
+private val TABS = listOf("Achieved", "Bank", "Today", "Habits", "Settings")
 
 @Composable
 fun ProductivityRoot(
@@ -37,7 +39,7 @@ fun ProductivityRoot(
     reviewRepository: ReviewRepository,
     backupRepository: BackupRepository,
     reminderController: DailyReminderController,
-    initialTab: Int = 0,
+    initialTab: Int = 2,
 ) {
     var selected by rememberSaveable { mutableIntStateOf(initialTab) }
     var today by remember { mutableStateOf<TodayModel?>(null) }
@@ -46,7 +48,7 @@ fun ProductivityRoot(
     LaunchedEffect(initialTab) { selected = initialTab }
 
     LaunchedEffect(selected) {
-        if (selected == 0) {
+        if (selected == 2) {
             today = todayRepository.loadToday()
         }
     }
@@ -60,20 +62,29 @@ fun ProductivityRoot(
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 TABS.forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selected == index,
                         onClick = { selected = index },
                         icon = { Text(label.first().toString()) },
                         label = { Text(label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                     )
                 }
             }
         },
     ) { padding ->
         when (selected) {
-            0 -> TodayScreen(
+            0 -> AchievedScreen(goalRepository, Modifier.padding(padding))
+            1 -> BankScreen(goalRepository, Modifier.padding(padding))
+            2 -> TodayScreen(
                 model = today,
                 onToggleAction = onToggleAction,
                 onHiatusAnswer = { daysAway, answer, percent ->
@@ -81,8 +92,6 @@ fun ProductivityRoot(
                 },
                 modifier = Modifier.padding(padding),
             )
-            1 -> BankScreen(goalRepository, Modifier.padding(padding))
-            2 -> AchievedScreen(goalRepository, Modifier.padding(padding))
             3 -> HabitsScreen(todayRepository, Modifier.padding(padding))
             4 -> SettingsScreen(
                 repository = goalRepository,

@@ -18,38 +18,42 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.benchmon.productivity.data.BackupRepository
+import com.benchmon.productivity.data.GateRepository
 import com.benchmon.productivity.data.GoalRepository
+import com.benchmon.productivity.data.ReviewRepository
 import com.benchmon.productivity.data.TodayRepository
-import com.benchmon.productivity.domain.HabitsModel
 import com.benchmon.productivity.domain.TodayModel
+import com.benchmon.productivity.notify.DailyReminderController
 import kotlinx.coroutines.launch
 
 private val TABS = listOf("Today", "Bank", "Achieved", "Habits", "Settings")
 
 @Composable
-fun ProductivityRoot(todayRepository: TodayRepository, goalRepository: GoalRepository) {
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+fun ProductivityRoot(
+    todayRepository: TodayRepository,
+    goalRepository: GoalRepository,
+    gateRepository: GateRepository,
+    reviewRepository: ReviewRepository,
+    backupRepository: BackupRepository,
+    reminderController: DailyReminderController,
+    initialTab: Int = 0,
+) {
+    var selected by rememberSaveable { mutableIntStateOf(initialTab) }
     var today by remember { mutableStateOf<TodayModel?>(null) }
-    var habits by remember { mutableStateOf<HabitsModel?>(null) }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(initialTab) { selected = initialTab }
+
     LaunchedEffect(selected) {
-        when (selected) {
-            0 -> today = todayRepository.loadToday()
-            3 -> habits = todayRepository.loadHabits()
+        if (selected == 0) {
+            today = todayRepository.loadToday()
         }
     }
 
     val onToggleAction: (Long, Boolean) -> Unit = { id, checked ->
         scope.launch {
             todayRepository.setActionChecked(id, checked)
-            today = todayRepository.loadToday()
-        }
-    }
-    val onToggleHabit: (Long, Boolean) -> Unit = { id, checked ->
-        scope.launch {
-            todayRepository.setHabitChecked(id, checked)
-            habits = todayRepository.loadHabits()
             today = todayRepository.loadToday()
         }
     }
@@ -69,10 +73,25 @@ fun ProductivityRoot(todayRepository: TodayRepository, goalRepository: GoalRepos
         },
     ) { padding ->
         when (selected) {
-            0 -> TodayScreen(today, onToggleAction, Modifier.padding(padding))
+            0 -> TodayScreen(
+                model = today,
+                onToggleAction = onToggleAction,
+                onHiatusAnswer = { daysAway, answer, percent ->
+                    todayRepository.recordHiatus(daysAway, answer, percent)
+                },
+                modifier = Modifier.padding(padding),
+            )
             1 -> BankScreen(goalRepository, Modifier.padding(padding))
             2 -> AchievedScreen(goalRepository, Modifier.padding(padding))
-            3 -> HabitsScreen(habits, onToggleHabit, Modifier.padding(padding))
+            3 -> HabitsScreen(todayRepository, Modifier.padding(padding))
+            4 -> SettingsScreen(
+                repository = goalRepository,
+                gateRepository = gateRepository,
+                reviewRepository = reviewRepository,
+                backupRepository = backupRepository,
+                reminderController = reminderController,
+                modifier = Modifier.padding(padding),
+            )
             else -> PlaceholderScreen(TABS[selected], Modifier.padding(padding))
         }
     }

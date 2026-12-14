@@ -5,76 +5,73 @@ import com.benchmon.productivity.domain.AchievedModel
 import com.benchmon.productivity.domain.BankModel
 import com.benchmon.productivity.domain.GoalRules
 import com.benchmon.productivity.domain.GoalSummary
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 class GoalRepository(
     private val goalDao: GoalDao,
     private val messageTemplateDao: MessageTemplateDao,
+    private val rewardDao: RewardDao,
     private val clock: Clock,
     private val transaction: TransactionRunner,
 ) {
-    suspend fun loadBank(): BankModel = withContext(Dispatchers.IO) {
+    suspend fun loadBank(): BankModel {
         val all = goalDao.all()
         val byId = all.associateBy { it.id }
-        BankModel(
-            active = all.filter { it.status == "active" && it.type != "action" }
-                .sortedWith(compareByDescending<GoalEntity> { it.priority ?: 0 }.thenBy { it.id })
-                .map { it.toSummary(byId) },
-            bank = all.filter { it.status == "bank" && it.type != "action" }
-                .sortedBy { it.title.lowercase() }
-                .map { it.toSummary(byId) },
-            freeTime = all.filter { it.status == "free_time" && it.type != "action" }
-                .sortedBy { it.title.lowercase() }
-                .map { it.toSummary(byId) },
-        )
-    }
-
-    suspend fun loadAchieved(): AchievedModel = withContext(Dispatchers.IO) {
-        val all = goalDao.all()
-        val byId = all.associateBy { it.id }
-        AchievedModel(
-            achieved = all.filter { it.status == "achieved" }
-                .sortedByDescending { it.updatedAt }
-                .map { it.toSummary(byId) },
-        )
-    }
-
-    suspend fun loadActive(): List<GoalSummary> = withContext(Dispatchers.IO) {
-        val all = goalDao.all()
-        val byId = all.associateBy { it.id }
-        all.filter { it.status == "active" }
+        fun section(status: String): List<GoalSummary> = all
+            .filter { it.status == status }
             .sortedWith(compareByDescending<GoalEntity> { it.priority ?: 0 }.thenBy { it.id })
             .map { it.toSummary(byId) }
+        return BankModel(
+            active = section("active"),
+            bank = section("bank"),
+            freeTime = section("free_time"),
+        )
     }
 
-    suspend fun eligibleParents(type: String): List<GoalSummary> = withContext(Dispatchers.IO) {
-        val allowed = GoalRules.allowedParentTypes(type)
+    suspend fun loadAchieved(): AchievedModel {
         val all = goalDao.all()
         val byId = all.associateBy { it.id }
-        all.filter { it.type in allowed && it.status != "achieved" && it.status != "archived" }
-            .sortedWith(compareBy<GoalEntity> { it.type }.thenBy { it.title.lowercase() })
+        val achieved = all
+            .filter { it.status == "achieved" }
+            .sortedByDescending { it.updatedAt }
+            .map { it.toSummary(byId) }
+        return AchievedModel(achieved)
+    }
+
+    suspend fun eligibleParents(type: String): List<GoalSummary> {
+        val allowed = GoalRules.allowedParentTypes(type)
+        if (allowed.isEmpty()) return emptyList()
+        val all = goalDao.all()
+        val byId = all.associateBy { it.id }
+        return all
+            .filter { it.type in allowed && it.status != "archived" && it.status != "achieved" }
             .map { it.toSummary(byId) }
     }
 
-    suspend fun donePrompt(): String = prompt("done_prompt", DEFAULT_DONE)
-
-    suspend fun editPrompt(): String = prompt("edit_prompt", DEFAULT_EDIT)
-
-    suspend fun deletePrompt(): String = prompt("delete_prompt", DEFAULT_DELETE)
-
-    suspend fun demotePrompt(): String = prompt("demote_prompt", DEFAULT_DEMOTE)
-
-    suspend fun createGoal(title: String, type: String, parentId: Long?): Long {
-        require(title.isNotBlank()) { "Title is required" }
+    suspend fun createGoal(
+        title: String,
+        type: String,
+        parentId: Long?,
+        reward: String? = null,
+    ): Long {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Title is required" }
         require(type in GoalRules.TYPES) { "Unknown goal type: $type" }
-        val parent = parentId?.let { goalDao.byId(it) }
-        require(parentId == null || parent != null) { "Parent not found" }
-        require(GoalRules.isValidParent(type, parent?.type)) { "Invalid parent for $type" }
+        val parent = parentId?.let { id ->
+            goalDao.byId(id) ?: throw IllegalArgumentException("Parent goal not found")
+        }
+        require(GoalRules.isValidParent(type, parent?.type)) {
+            "A $type goal cannot be placed under a ${parent?.type ?: "root"} goal"
+        }
+        if (type == "action") {
+            require(parentId != null) { "An action must belong to a medium or small goal" }
+        }
         val now = clock.nowMillis()
-        return goalDao.insert(
+        val id = goalDao.insert(
             GoalEntity(
-                title = title.trim(),
+                title = trimmed,
                 type = type,
                 parentId = parentId,
                 status = "bank",
@@ -82,137 +79,243 @@ class GoalRepository(
                 updatedAt = now,
             ),
         )
+        reward?.trim()?.takeIf { it.isNotEmpty() }?.let { body ->
+            rewardDao.insert(RewardEntity(goalId = id, body = body))
+        }
+        return id
     }
 
-    suspend fun updateTitle(id: Long, title: String) {
-        require(title.isNotBlank()) { "Title is required" }
-        val goal = goalDao.byId(id) ?: return
-        goalDao.update(goal.copy(title = title.trim(), updatedAt = clock.nowMillis()))
+    suspend fun rewardFor(goalId: Long): String? = rewardDao.firstFor(goalId)?.body
+
+    suspend fun setReward(goalId: Long, body: String?) {
+        val trimmed = body?.trim().orEmpty()
+        val existing = rewardDao.firstFor(goalId)
+        if (trimmed.isEmpty()) {
+            rewardDao.deleteForGoal(goalId)
+        } else if (existing != null) {
+            rewardDao.update(existing.copy(body = trimmed))
+        } else {
+            rewardDao.insert(RewardEntity(goalId = goalId, body = trimmed))
+        }
     }
 
-    suspend fun markAchieved(id: Long, priorities: Map<Long, Int>? = null) {
-        val all = goalDao.all()
-        val goal = all.firstOrNull { it.id == id } ?: return
-        val descendants = descendantsOf(id, all)
-        validatePriorities(priorities)
-        val now = clock.nowMillis()
+    suspend fun updateGoalTitle(goalId: Long, title: String) {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Title is required" }
+        val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+        goalDao.update(goal.copy(title = trimmed, updatedAt = clock.nowMillis()))
+    }
+
+    suspend fun updateGoalWindow(goalId: Long, start: LocalDate?, end: LocalDate?) {
+        require((start == null) == (end == null)) {
+            "Set both start and end dates, or clear both"
+        }
+        if (start != null && end != null) {
+            require(!end.isBefore(start)) { "End date must be on or after the start date" }
+        }
+        val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+        val zone = clock.zone()
+        goalDao.update(
+            goal.copy(
+                timeWindowStart = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+                timeWindowEnd = end?.atTime(LocalTime.MAX)?.atZone(zone)?.toInstant()?.toEpochMilli(),
+                timeWindowReviewed = false,
+                updatedAt = clock.nowMillis(),
+            ),
+        )
+    }
+
+    suspend fun setFreeTime(goalId: Long) = setStatus(goalId, "free_time")
+
+    suspend fun setBank(goalId: Long) = setStatus(goalId, "bank")
+
+    private suspend fun setStatus(goalId: Long, status: String) {
+        val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+        require(goal.status != "achieved" && goal.status != "archived") {
+            "Goal is already ${goal.status}"
+        }
+        goalDao.update(goal.copy(status = status, priority = null, updatedAt = clock.nowMillis()))
+    }
+
+    suspend fun promote(goalId: Long, priorities: Map<Long, Int>, demoteId: Long? = null) {
         transaction.run {
+            val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+            require(GoalRules.canBeActive(goal.type)) { "Only medium or small goals can be active" }
+            require(goal.status == "bank" || goal.status == "free_time") {
+                "Goal cannot be promoted from ${goal.status}"
+            }
+            val all = goalDao.all()
+            if (demoteId != null) {
+                val demoted = all.firstOrNull { it.id == demoteId && it.status == "active" }
+                    ?: throw IllegalArgumentException("Goal to swap out is not active")
+                goalDao.update(
+                    demoted.copy(status = "bank", priority = null, updatedAt = clock.nowMillis()),
+                )
+            }
+            val activeIds = all
+                .filter { it.status == "active" && it.id != demoteId && it.id != goalId }
+                .map { it.id } + goalId
+            require(activeIds.size <= GoalRules.MAX_ACTIVE) { "Big 3 is full" }
+            require(priorities.keys == activeIds.toSet()) {
+                "Priorities must be provided for every active goal"
+            }
+            require(GoalRules.prioritiesValid(priorities.values)) {
+                "Priorities must be between 0 and 10 and sum to 10"
+            }
+            val byId = all.associateBy { it.id }
+            val now = clock.nowMillis()
+            activeIds.forEach { id ->
+                val entity = if (id == goalId) goal else byId.getValue(id)
+                goalDao.update(
+                    entity.copy(
+                        status = "active",
+                        priority = priorities.getValue(id),
+                        updatedAt = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun demote(goalId: Long, priorities: Map<Long, Int>) {
+        transaction.run {
+            val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+            require(goal.status == "active") { "Goal is not active" }
+            val remaining = goalDao.all().filter { it.status == "active" && it.id != goalId }
+            applyPriorities(remaining, priorities)
+            goalDao.update(
+                goal.copy(status = "bank", priority = null, updatedAt = clock.nowMillis()),
+            )
+        }
+    }
+
+    suspend fun markAchieved(goalId: Long): String? = achieve(goalId, priorities = null)
+
+    suspend fun markAchieved(goalId: Long, priorities: Map<Long, Int>): String? =
+        achieve(goalId, priorities)
+
+    private suspend fun achieve(goalId: Long, priorities: Map<Long, Int>?): String? {
+        var firedReward: String? = null
+        transaction.run {
+            val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+            val all = goalDao.all()
+            val remainingActive = all.filter { it.status == "active" && it.id != goalId }
+            if (priorities != null) {
+                applyPriorities(remainingActive, priorities)
+            }
+            val now = clock.nowMillis()
             goalDao.update(goal.copy(status = "achieved", priority = null, updatedAt = now))
-            descendants.forEach { child ->
+            collectDescendants(goalId, all).forEach { child ->
                 if (child.status != "achieved") {
-                    goalDao.update(child.copy(status = "archived", priority = null, updatedAt = now))
+                    goalDao.update(child.copy(status = "archived", updatedAt = now))
                 }
             }
-            applyPriorities(priorities, now)
+            rewardDao.firstFor(goalId)?.let { reward ->
+                if (reward.triggeredAt == null) {
+                    rewardDao.update(reward.copy(triggeredAt = now))
+                    firedReward = reward.body
+                }
+            }
         }
+        return firedReward
     }
 
-    suspend fun deleteGoal(id: Long, priorities: Map<Long, Int>? = null) {
-        val all = goalDao.all()
-        all.firstOrNull { it.id == id } ?: return
-        val descendants = descendantsOf(id, all)
-        validatePriorities(priorities)
-        val now = clock.nowMillis()
+    suspend fun deleteGoal(goalId: Long) = delete(goalId, priorities = null)
+
+    suspend fun deleteGoal(goalId: Long, priorities: Map<Long, Int>) =
+        delete(goalId, priorities)
+
+    private suspend fun delete(goalId: Long, priorities: Map<Long, Int>?) {
         transaction.run {
-            if (descendants.isNotEmpty()) {
-                goalDao.deleteByIds(descendants.map { it.id })
+            val all = goalDao.all()
+            val goal = all.firstOrNull { it.id == goalId }
+                ?: throw IllegalArgumentException("Goal not found")
+            val remainingActive = all.filter { it.status == "active" && it.id != goalId }
+            if (priorities != null) {
+                applyPriorities(remainingActive, priorities)
             }
-            goalDao.deleteByIds(listOf(id))
-            applyPriorities(priorities, now)
+            val ids = listOf(goalId) + collectDescendants(goalId, all).map { it.id }
+            goalDao.deleteByIds(ids)
         }
     }
 
-    suspend fun unarchive(id: Long) {
-        val goal = goalDao.byId(id) ?: return
-        goalDao.update(goal.copy(status = "bank", priority = null, updatedAt = clock.nowMillis()))
+    suspend fun unarchive(goalId: Long) {
+        val goal = goalDao.byId(goalId) ?: throw IllegalArgumentException("Goal not found")
+        goalDao.update(
+            goal.copy(status = "bank", priority = null, updatedAt = clock.nowMillis()),
+        )
     }
 
-    suspend fun promote(id: Long, priorities: Map<Long, Int>, swapOutId: Long? = null) {
-        val all = goalDao.all()
-        val goal = all.firstOrNull { it.id == id } ?: return
-        require(GoalRules.canBeActive(goal.type)) {
-            "Only medium or small goals can be promoted"
-        }
-        require(goal.status == "bank" || goal.status == "free_time") {
-            "Only bank or free-time goals can be promoted"
-        }
-        val actives = all.filter { it.status == "active" && it.id != id }
-        if (actives.size >= GoalRules.MAX_ACTIVE) {
-            require(swapOutId != null && actives.any { it.id == swapOutId }) {
-                "Choose an active goal to move back to the Bank"
-            }
+    suspend fun donePrompt(): String = prompt("done_prompt", "Don't bullshit yourself. Achieved?")
+
+    suspend fun editPrompt(): String = prompt("edit_prompt", "Save these changes?")
+
+    suspend fun deletePrompt(): String =
+        prompt("delete_prompt", "Delete this goal and everything under it?")
+
+    suspend fun demotePrompt(): String = prompt("demote_prompt", "Remove this goal from the Big 3?")
+
+    suspend fun loadMessageTemplates(): Map<String, String> =
+        messageTemplateDao.all()
+            .groupBy { it.context }
+            .mapValues { (_, rows) -> rows.maxByOrNull { it.updatedAt }?.body.orEmpty() }
+
+    suspend fun updateMessageTemplate(context: String, body: String) {
+        val trimmed = body.trim()
+        require(trimmed.isNotEmpty()) { "Message cannot be empty" }
+        val now = clock.nowMillis()
+        val existing = messageTemplateDao.activeFor(context)
+        if (existing != null) {
+            messageTemplateDao.update(existing.copy(body = trimmed, updatedAt = now))
         } else {
-            require(swapOutId == null) { "There is a free slot; no swap is needed" }
-        }
-        val activeAfter = (actives.filter { it.id != swapOutId } + goal)
-            .map { it.id }
-            .toSet()
-        validatePriorities(priorities)
-        require(priorities.keys == activeAfter) {
-            "Priorities must cover every active goal"
-        }
-        val now = clock.nowMillis()
-        transaction.run {
-            actives.firstOrNull { it.id == swapOutId }?.let { swapOut ->
-                goalDao.update(swapOut.copy(status = "bank", priority = null, updatedAt = now))
-            }
-            goalDao.update(
-                goal.copy(status = "active", priority = priorities.getValue(id), updatedAt = now),
+            messageTemplateDao.insert(
+                MessageTemplateEntity(
+                    context = context,
+                    body = trimmed,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
             )
-            applyPriorities(priorities, now)
         }
-    }
-
-    suspend fun demote(id: Long, priorities: Map<Long, Int>? = null) {
-        val all = goalDao.all()
-        val goal = all.firstOrNull { it.id == id } ?: return
-        require(goal.status == "active") { "Only active goals can be demoted" }
-        val remaining = all.filter { it.status == "active" && it.id != id }
-        if (remaining.isNotEmpty()) {
-            require(priorities != null) { "Remaining active goals must be rebalanced" }
-            validatePriorities(priorities)
-            require(priorities.keys == remaining.map { it.id }.toSet()) {
-                "Priorities must cover every active goal"
-            }
-        }
-        val now = clock.nowMillis()
-        transaction.run {
-            goalDao.update(goal.copy(status = "bank", priority = null, updatedAt = now))
-            applyPriorities(priorities, now)
-        }
-    }
-
-    private suspend fun applyPriorities(priorities: Map<Long, Int>?, now: Long) {
-        if (priorities.isNullOrEmpty()) return
-        priorities.forEach { (goalId, priority) ->
-            val goal = goalDao.byId(goalId) ?: return@forEach
-            if (goal.status == "active") {
-                goalDao.update(goal.copy(priority = priority, updatedAt = now))
-            }
-        }
-    }
-
-    private fun validatePriorities(priorities: Map<Long, Int>?) {
-        if (priorities.isNullOrEmpty()) return
-        require(GoalRules.prioritiesValid(priorities.values)) {
-            "Active priorities must sum to 10"
-        }
-    }
-
-    private fun descendantsOf(rootId: Long, all: List<GoalEntity>): List<GoalEntity> {
-        val result = mutableListOf<GoalEntity>()
-        fun walk(parentId: Long) {
-            all.filter { it.parentId == parentId }.forEach { child ->
-                result.add(child)
-                walk(child.id)
-            }
-        }
-        walk(rootId)
-        return result
     }
 
     private suspend fun prompt(context: String, fallback: String): String =
         messageTemplateDao.activeFor(context)?.body ?: fallback
+
+    private suspend fun applyPriorities(
+        remainingActive: List<GoalEntity>,
+        priorities: Map<Long, Int>,
+    ) {
+        if (remainingActive.isEmpty()) {
+            require(priorities.isEmpty()) { "There are no active goals left to prioritise" }
+            return
+        }
+        require(priorities.keys == remainingActive.map { it.id }.toSet()) {
+            "Priorities must be provided for every remaining active goal"
+        }
+        require(GoalRules.prioritiesValid(priorities.values)) {
+            "Priorities must be between 0 and 10 and sum to 10"
+        }
+        remainingActive.forEach { goal ->
+            goalDao.update(goal.copy(priority = priorities.getValue(goal.id)))
+        }
+    }
+
+    private fun collectDescendants(rootId: Long, all: List<GoalEntity>): List<GoalEntity> {
+        val childrenByParent = all.groupBy { it.parentId }
+        val result = mutableListOf<GoalEntity>()
+        val queue = ArrayDeque<Long>()
+        childrenByParent[rootId]?.forEach { queue.addLast(it.id) }
+        val seen = mutableSetOf<Long>()
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (!seen.add(id)) continue
+            val node = all.firstOrNull { it.id == id } ?: continue
+            result.add(node)
+            childrenByParent[id]?.forEach { queue.addLast(it.id) }
+        }
+        return result
+    }
 
     private fun GoalEntity.toSummary(byId: Map<Long, GoalEntity>): GoalSummary = GoalSummary(
         id = id,
@@ -222,12 +325,11 @@ class GoalRepository(
         parentId = parentId,
         parentTitle = parentId?.let { byId[it]?.title },
         priority = priority,
+        timeWindowStart = timeWindowStart?.let {
+            Instant.ofEpochMilli(it).atZone(clock.zone()).toLocalDate()
+        },
+        timeWindowEnd = timeWindowEnd?.let {
+            Instant.ofEpochMilli(it).atZone(clock.zone()).toLocalDate()
+        },
     )
-
-    private companion object {
-        const val DEFAULT_DONE = "Don't bullshit yourself. Is this actually done?"
-        const val DEFAULT_EDIT = "Save these changes?"
-        const val DEFAULT_DELETE = "Delete this goal and all its sub-goals? This cannot be undone."
-        const val DEFAULT_DEMOTE = "Remove this goal from the Big 3? It goes back to the Bank."
-    }
 }

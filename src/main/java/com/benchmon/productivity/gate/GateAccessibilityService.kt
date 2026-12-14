@@ -2,30 +2,58 @@ package com.benchmon.productivity.gate
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.os.Build
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.benchmon.productivity.ProductivityApp
+import com.benchmon.productivity.data.GateRepository
+import com.benchmon.productivity.domain.GateEvaluation
+import com.benchmon.productivity.domain.GateRequirementView
+import com.benchmon.productivity.domain.GateSession
+import com.benchmon.productivity.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class GateAccessibilityService : AccessibilityService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val handler = Handler(Looper.getMainLooper())
+    private var relockRunnable: Runnable? = null
+
     private var overlayView: View? = null
     private var overlayPackage: String? = null
+    private var overlayRuleId: Long? = null
     private var lastForegroundPackage: String? = null
+    private var currentPackage: String? = null
     private var primaryFailed = false
+    private val bypassSession = BypassSession()
+    private lateinit var repository: GateRepository
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        repository = (application as ProductivityApp).gateRepository
     }
 
     override fun onDestroy() {
+        scope.cancel()
+        cancelRelock()
         hideOverlay()
         if (instance === this) instance = null
         super.onDestroy()
@@ -36,36 +64,87 @@ class GateAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return
-        if (pkg == lastForegroundPackage) return
+        currentPackage = pkg
+        bypassSession.onForeground(pkg)
 
+        if (pkg == packageName) {
+            lastForegroundPackage = pkg
+            cancelRelock()
+            return
+        }
+        if (pkg == lastForegroundPackage) return
         lastForegroundPackage = pkg
-        if (pkg in gatedPackages()) {
-            showOverlay(pkg)
-        } else {
+        if (!::repository.isInitialized) return
+
+        scope.launch { handlePackage(pkg) }
+    }
+
+    private suspend fun handlePackage(pkg: String) {
+        val rule = repository.ruleForPackage(pkg)
+        if (rule == null || !rule.enabled) {
+            if (currentPackage == pkg) hideOverlay()
+            cancelRelock()
+            return
+        }
+        if (bypassSession.isBypassed(pkg)) {
             hideOverlay()
+            cancelRelock()
+            return
+        }
+        val session = repository.ensureSession(rule.id) ?: return
+        if (currentPackage != pkg) return
+
+        if (session.unlocked) {
+            hideOverlay()
+            val expiry = session.expiryAt
+            if (expiry != null) {
+                scheduleRelock(pkg, expiry)
+            } else {
+                cancelRelock()
+            }
+        } else {
+            cancelRelock()
+            showOverlay(session, rule.id)
         }
     }
 
-    private fun gatedPackages(): Set<String> = DEMO_GATED_PACKAGES
-
-    private fun showOverlay(pkg: String) {
-        hideOverlay()
-        if (tryAddOverlay(pkg, OverlayStrategy.choose(primaryFailed = false))) return
-        primaryFailed = true
-        tryAddOverlay(pkg, OverlayStrategy.choose(primaryFailed = true))
+    private fun scheduleRelock(pkg: String, expiryAt: Long) {
+        cancelRelock()
+        val delay = expiryAt - System.currentTimeMillis()
+        if (delay <= 0L) return
+        val runnable = Runnable {
+            if (currentPackage == pkg) {
+                scope.launch { handlePackage(pkg) }
+            }
+        }
+        relockRunnable = runnable
+        handler.postDelayed(runnable, delay)
     }
 
-    private fun tryAddOverlay(pkg: String, kind: OverlayKind): Boolean {
+    private fun cancelRelock() {
+        relockRunnable?.let { handler.removeCallbacks(it) }
+        relockRunnable = null
+    }
+
+    private fun showOverlay(session: GateSession, ruleId: Long) {
+        hideOverlay()
+        bypassTaps.reset()
+        if (tryAddOverlay(session, ruleId, OverlayStrategy.choose(primaryFailed = false))) return
+        primaryFailed = true
+        tryAddOverlay(session, ruleId, OverlayStrategy.choose(primaryFailed = true))
+    }
+
+    private fun tryAddOverlay(session: GateSession, ruleId: Long, kind: OverlayKind): Boolean {
         if (kind == OverlayKind.SYSTEM_ALERT && !Settings.canDrawOverlays(this)) return false
 
         val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val view = buildOverlayView(pkg) { hideOverlay() }
+        val view = buildOverlayView(session, ruleId)
         val params = overlayParams(kind)
         return try {
             windowManager.addView(view, params)
             overlayView = view
-            overlayPackage = pkg
+            overlayPackage = session.evaluation.appPackage
+            overlayRuleId = ruleId
             true
         } catch (throwable: Throwable) {
             false
@@ -78,6 +157,7 @@ class GateAccessibilityService : AccessibilityService() {
         runCatching { windowManager.removeView(view) }
         overlayView = null
         overlayPackage = null
+        overlayRuleId = null
     }
 
     private fun overlayParams(kind: OverlayKind): WindowManager.LayoutParams {
@@ -98,53 +178,209 @@ class GateAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun buildOverlayView(pkg: String, onDone: () -> Unit): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(240, 24, 24, 24))
-            setPadding(48, 96, 48, 48)
-        }
+    private fun buildOverlayView(session: GateSession, ruleId: Long): View {
+        val evaluation = session.evaluation
+        val root = FrameLayout(this)
 
         root.addView(
             TextView(this).apply {
                 text = "●"
                 setTextColor(Color.RED)
-                textSize = 18f
-                setPadding(4, 4, 4, 4)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                gravity = Gravity.CENTER
+                setOnClickListener { registerBypassTap(ruleId) }
+            },
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(8)
+                topMargin = dp(8)
             },
         )
-        root.addView(
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(20))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.rgb(28, 28, 30))
+            }
+        }
+
+        card.addView(
+            textView(
+                text = evaluation.appLabel,
+                sizeSp = 13f,
+                color = Color.LTGRAY,
+            ),
+        )
+        card.addView(
+            textView(
+                text = "Complete these to unlock:",
+                sizeSp = 22f,
+                color = Color.WHITE,
+                bold = true,
+                topPaddingDp = 6,
+            ),
+        )
+
+        if (evaluation.requirements.isEmpty()) {
+            card.addView(
+                textView(
+                    text = "No requirements are configured for this app.",
+                    sizeSp = 15f,
+                    color = Color.LTGRAY,
+                    topPaddingDp = 8,
+                ),
+            )
+        } else {
+            evaluation.requirements.forEach { requirement ->
+                card.addView(requirementRow(requirement))
+            }
+        }
+
+        if (session.lockedForDay && evaluation.allSatisfied) {
+            card.addView(
+                textView(
+                    text = "Requirements are met, but this app re-locked until tomorrow.",
+                    sizeSp = 14f,
+                    color = Color.LTGRAY,
+                    topPaddingDp = 8,
+                    italic = true,
+                ),
+            )
+        }
+
+        val message = session.message
+        if (!message.isNullOrBlank()) {
+            card.addView(
+                textView(
+                    text = message,
+                    sizeSp = 15f,
+                    color = Color.LTGRAY,
+                    topPaddingDp = 12,
+                    italic = true,
+                ),
+            )
+        }
+
+        card.addView(
             TextView(this).apply {
-                text = "Complete these to unlock:"
+                text = "Check again"
                 setTextColor(Color.WHITE)
-                textSize = 22f
-                setPadding(0, 24, 0, 16)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.rgb(94, 72, 158))
+                }
+                setOnClickListener {
+                    val pkg = overlayPackage ?: currentPackage ?: return@setOnClickListener
+                    hideOverlay()
+                    scope.launch { handlePackage(pkg) }
+                }
             },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(16) },
         )
+
         root.addView(
-            TextView(this).apply {
-                text = "Gate spike for $pkg\nRequirements arrive in slice 6."
-                setTextColor(Color.LTGRAY)
-                textSize = 15f
-            },
-        )
-        root.addView(
-            Button(this).apply {
-                text = "Done"
-                setOnClickListener { onDone() }
+            card,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ).apply {
+                leftMargin = dp(18)
+                rightMargin = dp(18)
             },
         )
 
         return root
     }
 
+    private fun requirementRow(requirement: GateRequirementView): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, dp(4))
+            setOnClickListener { openTab(tabFor(requirement.sourceType)) }
+        }
+        row.addView(
+            textView(
+                text = (if (requirement.satisfied) "✓ " else "○ ") + requirement.label,
+                sizeSp = 17f,
+                color = if (requirement.satisfied) Color.rgb(120, 200, 140) else Color.WHITE,
+                bold = true,
+            ),
+        )
+        row.addView(
+            textView(
+                text = requirement.detail,
+                sizeSp = 12f,
+                color = Color.GRAY,
+            ),
+        )
+        return row
+    }
+
+    private fun tabFor(sourceType: String): Int = when (sourceType) {
+        "habit", "routine" -> 3
+        else -> 0
+    }
+
+    private fun openTab(tab: Int) {
+        hideOverlay()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            putExtra(MainActivity.EXTRA_TAB, tab)
+        }
+        startActivity(intent)
+    }
+
+    private var bypassTaps = BypassTapTracker()
+
+    private fun registerBypassTap(ruleId: Long) {
+        if (!bypassTaps.tap(SystemClock.elapsedRealtime())) return
+
+        val pkg = overlayPackage ?: currentPackage ?: return
+        bypassSession.mark(pkg)
+        hideOverlay()
+        cancelRelock()
+        scope.launch {
+            repository.logBypass(ruleId)
+        }
+    }
+
+    private fun textView(
+        text: String,
+        sizeSp: Float,
+        color: Int,
+        bold: Boolean = false,
+        italic: Boolean = false,
+        topPaddingDp: Int = 0,
+    ): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(color)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        if (italic) setTypeface(typeface, Typeface.ITALIC)
+        setPadding(0, dp(topPaddingDp), 0, 0)
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics,
+        ).toInt()
+
     companion object {
         var instance: GateAccessibilityService? = null
             private set
-
-        val DEMO_GATED_PACKAGES: Set<String> = setOf("com.android.settings")
-
-        @Suppress("unused")
-        val isSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
     }
 }

@@ -9,6 +9,8 @@ data class HabitItem(
     val checkedToday: Boolean,
     val dueToday: Boolean,
     val scheduleLabel: String,
+    val scheduleType: String,
+    val scheduleData: String?,
 )
 
 data class HabitSection(

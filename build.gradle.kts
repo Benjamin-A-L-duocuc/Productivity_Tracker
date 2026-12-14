@@ -72,6 +72,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test:runner:1.5.2")
@@ -79,9 +80,27 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }
 
+val networkModuleGroups = setOf(
+    "com.squareup.okhttp3",
+    "com.squareup.okhttp",
+    "com.squareup.retrofit2",
+    "com.android.volley",
+    "io.ktor",
+    "io.grpc",
+    "io.netty",
+    "org.apache.httpcomponents",
+    "org.apache.httpcomponents.client5",
+    "org.apache.httpcomponents.core5",
+    "org.java-websocket",
+    "com.github.kittinunf.fuel",
+    "io.socket",
+    "com.google.firebase",
+)
+
 androidComponents {
     onVariants { variant ->
         val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val runtimeClasspath = configurations.getByName("${variant.name}RuntimeClasspath")
         val noInternet = tasks.register("checkNoInternet$cap") {
             val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
             inputs.file(mergedManifest)
@@ -95,10 +114,27 @@ androidComponents {
                 }
             }
         }
+        val noNetworkDependencies = tasks.register("checkNoNetworkDependencies$cap") {
+            inputs.files(runtimeClasspath)
+            doLast {
+                val offenders = runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+                    .map { it.moduleVersion.id }
+                    .filter { it.group in networkModuleGroups }
+                    .map { "${it.group}:${it.name}" }
+                    .distinct()
+                    .sorted()
+                if (offenders.isNotEmpty()) {
+                    throw GradleException(
+                        "Runtime classpath contains network libraries: ${offenders.joinToString()}",
+                    )
+                }
+            }
+        }
         tasks.matching {
             it.name == "check" || it.name == "assemble$cap" || it.name == "bundle$cap"
         }.configureEach {
             dependsOn(noInternet)
+            dependsOn(noNetworkDependencies)
         }
     }
 }

@@ -14,13 +14,21 @@ data class ActiveGoalBlock(
     val id: Long,
     val title: String,
     val priority: Int,
+    val type: String,
     val actions: List<ActionItem>,
+    val callout: String? = null,
 )
 
 data class FreeTimeGoal(
     val id: Long,
     val title: String,
+    val type: String,
     val actions: List<ActionItem>,
+    val callout: String? = null,
+)
+
+data class HiatusPrompt(
+    val daysAway: Int,
 )
 
 data class HabitSectionStatus(
@@ -38,13 +46,16 @@ data class TodayModel(
     val habitSections: List<HabitSectionStatus>,
     val habitsChip: String,
     val selfMessage: String?,
+    val hiatus: HiatusPrompt? = null,
 )
 
 data class GoalWithActions(
     val id: Long,
     val title: String,
     val priority: Int?,
+    val type: String = "",
     val actions: List<ActionItem>,
+    val callout: String? = null,
 )
 
 data class TodayInput(
@@ -53,6 +64,7 @@ data class TodayInput(
     val freeTimeGoals: List<GoalWithActions>,
     val habitSections: List<HabitSectionStatus>,
     val selfMessage: String?,
+    val hiatus: HiatusPrompt? = null,
 )
 
 fun buildTodayModel(input: TodayInput): TodayModel {
@@ -74,10 +86,15 @@ fun buildTodayModel(input: TodayInput): TodayModel {
         dateLabel = input.date.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())),
         activitySummary = "$checkedActions of $totalActions actions · Morning ${morning.checked}/${morning.total}",
         prioritySplit = prioritySplit,
-        activeGoals = active.map { ActiveGoalBlock(it.id, it.title, it.priority ?: 0, it.actions) },
-        freeTimeGoals = input.freeTimeGoals.map { FreeTimeGoal(it.id, it.title, it.actions) },
+        activeGoals = active.map {
+            ActiveGoalBlock(it.id, it.title, it.priority ?: 0, it.type, it.actions, it.callout)
+        },
+        freeTimeGoals = input.freeTimeGoals.map {
+            FreeTimeGoal(it.id, it.title, it.type, it.actions, it.callout)
+        },
         habitSections = input.habitSections,
         habitsChip = "Morning ${morning.checked}/${morning.total} · Night ${night.checked}/${night.total}",
         selfMessage = input.selfMessage,
+        hiatus = input.hiatus,
     )
 }

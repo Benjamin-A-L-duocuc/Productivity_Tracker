@@ -22,9 +22,11 @@ class GoalRepositoryTest {
     private fun repository(
         goalDao: FakeGoalDao = FakeGoalDao(),
         messageTemplateDao: MessageTemplateDao = FakeMessageTemplateDao(),
+        rewardDao: RewardDao = FakeRewardDao(),
     ) = GoalRepository(
         goalDao = goalDao,
         messageTemplateDao = messageTemplateDao,
+        rewardDao = rewardDao,
         clock = clock(),
         transaction = TransactionRunner { block -> block() },
     )
@@ -150,5 +152,63 @@ class GoalRepositoryTest {
         assertEquals(listOf("Bank goal"), model.bank.map { it.title })
         assertEquals(listOf("Free goal"), model.freeTime.map { it.title })
         assertFalse(model.bank.any { it.title == "Active goal" })
+    }
+
+    @Test
+    fun promote_whenSlotsAvailable_setsActiveWithPriorities() = runBlocking {
+        val goalDao = FakeGoalDao()
+        val repository = repository(goalDao)
+        val active = goalDao.insert(
+            GoalEntity(title = "Active", type = "medium", status = "active", priority = 10, createdAt = 1, updatedAt = 1),
+        )
+        val bank = goalDao.insert(
+            GoalEntity(title = "Bank", type = "small", status = "bank", createdAt = 2, updatedAt = 2),
+        )
+
+        repository.promote(bank, mapOf(active to 9, bank to 1))
+
+        assertEquals("active", goalDao.byId(bank)?.status)
+        assertEquals(1, goalDao.byId(bank)?.priority)
+        assertEquals(9, goalDao.byId(active)?.priority)
+    }
+
+    @Test
+    fun markingAchieved_firesRewardOnlyOnce() = runBlocking {
+        val goalDao = FakeGoalDao()
+        val rewardDao = FakeRewardDao()
+        val repository = repository(goalDao = goalDao, rewardDao = rewardDao)
+        val goal = goalDao.insert(
+            GoalEntity(title = "Goal", type = "small", status = "active", priority = 10, createdAt = 1, updatedAt = 1),
+        )
+        rewardDao.insert(RewardEntity(goalId = goal, body = "Coffee"))
+
+        assertEquals("Coffee", repository.markAchieved(goal))
+        assertNull(repository.markAchieved(goal))
+    }
+
+    @Test
+    fun timeWindow_persistsValidatesAndClears() = runBlocking {
+        val goalDao = FakeGoalDao()
+        val repository = repository(goalDao)
+        val goal = goalDao.insert(
+            GoalEntity(title = "Goal", type = "small", status = "active", priority = 10, createdAt = 1, updatedAt = 1),
+        )
+        val start = LocalDate.of(2026, 12, 1)
+        val end = LocalDate.of(2026, 12, 10)
+
+        repository.updateGoalWindow(goal, start, end)
+
+        val withWindow = repository.loadBank().active.single()
+        assertEquals(start, withWindow.timeWindowStart)
+        assertEquals(end, withWindow.timeWindowEnd)
+
+        assertTrue(runCatching { repository.updateGoalWindow(goal, start, null) }.isFailure)
+        assertTrue(runCatching { repository.updateGoalWindow(goal, start, start.minusDays(1)) }.isFailure)
+
+        repository.updateGoalWindow(goal, null, null)
+
+        val cleared = repository.loadBank().active.single()
+        assertNull(cleared.timeWindowStart)
+        assertNull(cleared.timeWindowEnd)
     }
 }

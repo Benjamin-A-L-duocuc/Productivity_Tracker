@@ -8,9 +8,15 @@ import com.benchmon.productivity.domain.HabitSchedule
 import com.benchmon.productivity.domain.HabitSection
 import com.benchmon.productivity.domain.HabitSectionStatus
 import com.benchmon.productivity.domain.HabitsModel
+import com.benchmon.productivity.domain.HiatusPrompt
+import com.benchmon.productivity.domain.RoutineSummary
+import com.benchmon.productivity.domain.TimeWindow
 import com.benchmon.productivity.domain.TodayInput
 import com.benchmon.productivity.domain.TodayModel
 import com.benchmon.productivity.domain.buildTodayModel
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -20,17 +26,24 @@ class TodayRepository(
     private val habitCheckDao: HabitCheckDao,
     private val actionCheckDao: ActionCheckDao,
     private val messageTemplateDao: MessageTemplateDao,
+    private val habitGroupDao: HabitGroupDao,
+    private val habitGroupMemberDao: HabitGroupMemberDao,
+    private val reflectionEventDao: ReflectionEventDao,
+    private val settingDao: SettingDao,
     private val clock: Clock,
 ) {
     suspend fun loadToday(): TodayModel = withContext(Dispatchers.IO) {
         val date = clock.logicalDate()
         val dateString = date.toString()
 
+        processWindowPasses(date)
+        val hiatus = detectHiatus(date)
+
         val checkedActions = actionCheckDao.checkedGoalIds(dateString).toSet()
         val checkedHabits = habitCheckDao.checkedHabitIds(dateString).toSet()
 
-        val active = goalDao.activeGoals().map { it.toGoalWithActions(checkedActions) }
-        val freeTime = goalDao.freeTimeGoals().map { it.toGoalWithActions(checkedActions) }
+        val active = goalDao.activeGoals().map { it.toGoalWithActions(checkedActions, date) }
+        val freeTime = goalDao.freeTimeGoals().map { it.toGoalWithActions(checkedActions, date) }
 
         val sections = SECTIONS.map { section ->
             val habits = habitDao.bySection(section)
@@ -50,9 +63,39 @@ class TodayRepository(
                 freeTimeGoals = freeTime,
                 habitSections = sections,
                 selfMessage = message,
+                hiatus = hiatus,
             ),
         )
     }
+
+    suspend fun recordHiatus(daysAway: Int, answer: String, bullshitPercent: Int?): String =
+        withContext(Dispatchers.IO) {
+            require(daysAway >= 0) { "Days away must be positive" }
+            require(answer in HIATUS_ANSWERS) { "Unknown hiatus answer: $answer" }
+            if (answer == "mix") {
+                require(bullshitPercent != null && bullshitPercent in 0..100) {
+                    "Mix requires a percentage"
+                }
+            }
+            val payload = buildString {
+                append("{\"days_away\":")
+                append(daysAway)
+                append(",\"answer\":\"")
+                append(jsonEscape(answer))
+                append("\"")
+                append(",\"bullshit_percent\":")
+                if (bullshitPercent != null) append(bullshitPercent) else append("null")
+                append("}")
+            }
+            reflectionEventDao.insert(
+                ReflectionEventEntity(
+                    kind = "hiatus",
+                    payload = payload,
+                    occurredAt = clock.nowMillis(),
+                ),
+            )
+            messageTemplateDao.activeFor("hiatus")?.body ?: "Welcome back."
+        }
 
     suspend fun loadHabits(): HabitsModel = withContext(Dispatchers.IO) {
         val date = clock.logicalDate()
@@ -84,6 +127,8 @@ class TodayRepository(
                                 checksThisWeek = weeklyCounts[habit.id] ?: 0,
                             ),
                             scheduleLabel = HabitSchedule.label(habit.scheduleType, habit.scheduleData),
+                            scheduleType = habit.scheduleType,
+                            scheduleData = habit.scheduleData,
                         )
                     },
             )
@@ -117,9 +162,164 @@ class TodayRepository(
         }
     }
 
-    private suspend fun GoalEntity.toGoalWithActions(checked: Set<Long>): GoalWithActions {
+    suspend fun createHabit(name: String, section: String, scheduleType: String, scheduleData: String?) {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Habit name is required" }
+        withContext(Dispatchers.IO) {
+            habitDao.insert(
+                HabitEntity(
+                    name = trimmed,
+                    section = section,
+                    scheduleType = scheduleType,
+                    scheduleData = scheduleData,
+                    createdAt = clock.nowMillis(),
+                ),
+            )
+        }
+    }
+
+    suspend fun updateHabit(
+        habitId: Long,
+        name: String,
+        section: String,
+        scheduleType: String,
+        scheduleData: String?,
+    ) {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Habit name is required" }
+        withContext(Dispatchers.IO) {
+            val habit = habitDao.byId(habitId) ?: throw IllegalArgumentException("Habit not found")
+            habitDao.update(
+                habit.copy(
+                    name = trimmed,
+                    section = section,
+                    scheduleType = scheduleType,
+                    scheduleData = scheduleData,
+                ),
+            )
+        }
+    }
+
+    suspend fun archiveHabit(habitId: Long) {
+        withContext(Dispatchers.IO) { habitDao.archive(habitId) }
+    }
+
+    suspend fun loadRoutines(): List<RoutineSummary> = withContext(Dispatchers.IO) {
+        habitGroupDao.all().map { group ->
+            val habits = habitGroupMemberDao.habitIds(group.id).mapNotNull { habitDao.byId(it) }
+            RoutineSummary(
+                id = group.id,
+                name = group.name,
+                habitIds = habits.map { it.id },
+                habitNames = habits.map { it.name },
+            )
+        }
+    }
+
+    suspend fun createRoutine(name: String, habitIds: Collection<Long>) {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Routine name is required" }
+        require(habitIds.isNotEmpty()) { "Pick at least one habit" }
+        withContext(Dispatchers.IO) {
+            val groupId = habitGroupDao.insert(
+                HabitGroupEntity(name = trimmed, createdAt = clock.nowMillis()),
+            )
+            habitIds.forEach { habitId ->
+                habitGroupMemberDao.insert(
+                    HabitGroupMemberEntity(groupId = groupId, habitId = habitId),
+                )
+            }
+        }
+    }
+
+    suspend fun updateRoutine(routineId: Long, name: String, habitIds: Collection<Long>) {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Routine name is required" }
+        require(habitIds.isNotEmpty()) { "Pick at least one habit" }
+        withContext(Dispatchers.IO) {
+            val group = habitGroupDao.byId(routineId)
+                ?: throw IllegalArgumentException("Routine not found")
+            habitGroupDao.update(group.copy(name = trimmed))
+            habitGroupMemberDao.deleteForGroup(routineId)
+            habitIds.forEach { habitId ->
+                habitGroupMemberDao.insert(
+                    HabitGroupMemberEntity(groupId = routineId, habitId = habitId),
+                )
+            }
+        }
+    }
+
+    suspend fun deleteRoutine(routineId: Long) {
+        withContext(Dispatchers.IO) { habitGroupDao.deleteById(routineId) }
+    }
+
+    private suspend fun GoalEntity.toGoalWithActions(
+        checked: Set<Long>,
+        today: LocalDate,
+    ): GoalWithActions {
         val actions = goalDao.actionsFor(id).map { ActionItem(it.id, it.title, it.id in checked) }
-        return GoalWithActions(id = id, title = title, priority = priority, actions = actions)
+        return GoalWithActions(
+            id = id,
+            title = title,
+            priority = priority,
+            type = type,
+            actions = actions,
+            callout = windowCallout(today),
+        )
+    }
+
+    private suspend fun detectHiatus(today: LocalDate): HiatusPrompt? {
+        val previous = settingDao.get(LAST_OPEN_KEY)
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        settingDao.put(SettingEntity(key = LAST_OPEN_KEY, value = today.toString()))
+        if (previous == null) return null
+        val daysAway = ChronoUnit.DAYS.between(previous, today)
+        return if (daysAway >= 2) HiatusPrompt(daysAway = daysAway.toInt()) else null
+    }
+
+    private suspend fun processWindowPasses(today: LocalDate) {
+        val zone = clock.zone()
+        goalDao.all().forEach { goal ->
+            if (goal.status == "achieved" || goal.status == "archived") return@forEach
+            if (goal.timeWindowReviewed) return@forEach
+            val end = goal.timeWindowEnd ?: return@forEach
+            val endDate = Instant.ofEpochMilli(end).atZone(zone).toLocalDate()
+            if (!today.isAfter(endDate)) return@forEach
+            reflectionEventDao.insert(
+                ReflectionEventEntity(
+                    kind = "window_passed",
+                    payload = "{\"goal_id\":${goal.id},\"title\":\"${jsonEscape(goal.title)}\"}",
+                    occurredAt = clock.nowMillis(),
+                ),
+            )
+            goalDao.update(goal.copy(timeWindowReviewed = true))
+        }
+    }
+
+    private fun GoalEntity.windowCallout(today: LocalDate): String? {
+        val start = timeWindowStart ?: return null
+        val end = timeWindowEnd ?: return null
+        val zone = clock.zone()
+        val startDate = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        val endDate = Instant.ofEpochMilli(end).atZone(zone).toLocalDate()
+        return TimeWindow.assess(startDate, endDate, today)?.calloutText
+    }
+
+    private fun jsonEscape(value: String): String = buildString {
+        value.forEach { ch ->
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch < ' ') {
+                    append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
     }
 
     private companion object {
@@ -129,5 +329,7 @@ class TodayRepository(
             "night" to "Night",
             "other" to "Other",
         )
+        val HIATUS_ANSWERS = setOf("bullshit", "things_happened", "mix")
+        const val LAST_OPEN_KEY = "last_open_date"
     }
 }

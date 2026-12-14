@@ -34,6 +34,11 @@ class Clock(
 
     fun logicalDateString(): String = logicalDate().toString()
 
+    fun zone(): ZoneId = zone
+
+    fun logicalDayStart(date: LocalDate = logicalDate()): Long =
+        date.atTime(DAY_START_HOUR, 0).atZone(zone).toInstant().toEpochMilli()
+
     companion object {
         const val DAY_START_HOUR: Int = 2
     }

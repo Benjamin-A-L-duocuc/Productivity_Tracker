@@ -1,5 +1,7 @@
 package com.benchmon.productivity.domain
 
+import java.time.LocalDate
+
 data class GoalSummary(
     val id: Long,
     val title: String,
@@ -8,6 +10,8 @@ data class GoalSummary(
     val parentId: Long?,
     val parentTitle: String?,
     val priority: Int?,
+    val timeWindowStart: LocalDate? = null,
+    val timeWindowEnd: LocalDate? = null,
 )
 
 data class BankModel(

@@ -33,7 +33,17 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun habitCheckDao(): HabitCheckDao
     abstract fun actionCheckDao(): ActionCheckDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun rewardDao(): RewardDao
+    abstract fun habitGroupDao(): HabitGroupDao
+    abstract fun habitGroupMemberDao(): HabitGroupMemberDao
+    abstract fun appRuleDao(): AppRuleDao
+    abstract fun appRuleRequirementDao(): AppRuleRequirementDao
+    abstract fun gateEventDao(): GateEventDao
+    abstract fun bypassEventDao(): BypassEventDao
     abstract fun messageTemplateDao(): MessageTemplateDao
+    abstract fun reflectionEventDao(): ReflectionEventDao
+    abstract fun settingDao(): SettingDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         private const val DB_NAME = "productivity.db"

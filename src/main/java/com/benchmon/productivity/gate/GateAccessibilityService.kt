@@ -262,23 +262,31 @@ class GateAccessibilityService : AccessibilityService() {
             )
         }
 
-        card.addView(
-            TextView(this).apply {
-                text = "Check again"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(10), dp(16), dp(10))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.rgb(94, 72, 158))
-                }
-                setOnClickListener {
-                    val pkg = overlayPackage ?: currentPackage ?: return@setOnClickListener
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(
+            actionButton(
+                text = "Go home",
+                color = Color.rgb(58, 58, 64),
+                onClick = { goHome() },
+            ),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(10) },
+        )
+        actions.addView(
+            actionButton(
+                text = "Check again",
+                color = Color.rgb(94, 72, 158),
+                onClick = {
+                    val pkg = overlayPackage ?: currentPackage ?: return@actionButton
                     hideOverlay()
                     scope.launch { handlePackage(pkg) }
-                }
-            },
+                },
+            ),
+        )
+        card.addView(
+            actions,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -341,6 +349,26 @@ class GateAccessibilityService : AccessibilityService() {
         }
         startActivity(intent)
     }
+
+    private fun goHome() {
+        hideOverlay()
+        cancelRelock()
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    private fun actionButton(text: String, color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(color)
+            }
+            setOnClickListener { onClick() }
+        }
 
     private var bypassTaps = BypassTapTracker()
 

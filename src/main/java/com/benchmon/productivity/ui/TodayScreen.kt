@@ -49,6 +49,7 @@ import com.benchmon.productivity.domain.ActionItem
 import com.benchmon.productivity.domain.ActiveGoalBlock
 import com.benchmon.productivity.domain.FreeTimeGoal
 import com.benchmon.productivity.domain.HiatusPrompt
+import com.benchmon.productivity.domain.SubGoalBlock
 import com.benchmon.productivity.domain.TodayModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -233,6 +234,14 @@ private fun GoalFocusBlock(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
+                    goal.parentTitle?.let { parent ->
+                        Text(
+                            "Under $parent",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Text(
                         goal.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -240,7 +249,7 @@ private fun GoalFocusBlock(
                         fontSize = priorityTitleSize(goal.priority),
                     )
                     Text(
-                        typeLabel(goal.type),
+                        goalMeta(goal.type, "active"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -248,8 +257,21 @@ private fun GoalFocusBlock(
                 PriorityBadge(goal.priority)
             }
             goal.callout?.let { CalloutBanner(it) }
+            goal.reward?.let { RewardLine(it) }
             goal.actions.forEach { action ->
                 ActionRow(action, onToggleAction)
+            }
+            if (goal.subGoals.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    goal.subGoals.forEach { subGoal ->
+                        SubGoalRow(
+                            goal = subGoal,
+                            onToggleAction = onToggleAction,
+                            depth = 0,
+                            compact = false,
+                        )
+                    }
+                }
             }
         }
     }
@@ -299,6 +321,71 @@ private fun typeLabel(type: String): String = when (type) {
     else -> type
 }
 
+private fun goalMeta(type: String, status: String): String {
+    val statusLabel = when (status) {
+        "active" -> "Big 3"
+        "free_time" -> "Free time"
+        "bank" -> "Bank"
+        "achieved" -> "Achieved"
+        "archived" -> "Archived"
+        else -> status
+    }
+    return "${typeLabel(type)} · $statusLabel"
+}
+
+@Composable
+private fun SubGoalRow(
+    goal: SubGoalBlock,
+    onToggleAction: (Long, Boolean) -> Unit,
+    depth: Int,
+    compact: Boolean,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 12).dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        goal.title,
+                        style = if (compact) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.bodyLarge
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        goalMeta(goal.type, goal.status),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                goal.priority?.let { CompactPriorityBadge(it) }
+            }
+            goal.callout?.let { CalloutBanner(it) }
+            goal.reward?.let { RewardLine(it) }
+            goal.subGoals.forEach { nested ->
+                SubGoalRow(nested, onToggleAction, depth + 1, compact)
+            }
+            goal.actions.forEach { action ->
+                if (compact) {
+                    CompactActionRow(action, onToggleAction)
+                } else {
+                    ActionRow(action, onToggleAction)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HabitsPill(text: String) {
     Surface(
@@ -336,6 +423,22 @@ private fun CalloutBanner(text: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun RewardLine(reward: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            "Reward: $reward",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -454,10 +557,12 @@ private fun FreeTimeGoalBlock(
     ) {
         Box(
             modifier = Modifier
-                .width(compactPriorityBarWidth(goal.priority))
+                .width(compactPriorityBarWidth(goal.priority ?: 0))
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(5.dp))
-                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = priorityAlpha(goal.priority))),
+                .background(
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = priorityAlpha(goal.priority ?: 0)),
+                ),
         )
         Spacer(Modifier.width(10.dp))
         Column(
@@ -466,23 +571,44 @@ private fun FreeTimeGoalBlock(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
+                    goal.parentTitle?.let { parent ->
+                        Text(
+                            "Under $parent",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Text(
                         goal.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        fontSize = compactPriorityTitleSize(goal.priority),
+                        fontSize = goal.priority?.let { compactPriorityTitleSize(it) } ?: 15.sp,
                     )
                     Text(
-                        typeLabel(goal.type),
+                        goalMeta(goal.type, "free_time"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                CompactPriorityBadge(goal.priority)
+                goal.priority?.let { CompactPriorityBadge(it) }
             }
             goal.callout?.let { CalloutBanner(it) }
+            goal.reward?.let { RewardLine(it) }
             goal.actions.forEach { action ->
                 CompactActionRow(action, onToggleAction)
+            }
+            if (goal.subGoals.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    goal.subGoals.forEach { subGoal ->
+                        SubGoalRow(
+                            goal = subGoal,
+                            onToggleAction = onToggleAction,
+                            depth = 0,
+                            compact = true,
+                        )
+                    }
+                }
             }
         }
     }

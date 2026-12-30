@@ -1,5 +1,6 @@
 package com.benchmon.productivity.domain
 
+import com.benchmon.productivity.core.Clock
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -115,13 +116,21 @@ object GateSchedule {
         date: LocalDate,
         zone: ZoneId,
     ): Long {
-        var expiry = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayStart = date.atTime(Clock.DAY_START_HOUR, 0)
+        val nextDayStart = date.plusDays(1).atTime(Clock.DAY_START_HOUR, 0)
+        var expiry = nextDayStart.atZone(zone).toInstant().toEpochMilli()
+
+        fun scheduled(time: LocalTime): Long {
+            val calendarDate = if (time < dayStart.toLocalTime()) date.plusDays(1) else date
+            return calendarDate.atTime(time).atZone(zone).toInstant().toEpochMilli()
+        }
+
         parseTime(unlockUntil)?.let { time ->
-            val candidate = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+            val candidate = scheduled(time)
             if (candidate < expiry) expiry = candidate
         }
         parseTime(relockAt)?.let { time ->
-            val candidate = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+            val candidate = scheduled(time)
             if (candidate < expiry) expiry = candidate
         }
         return expiry

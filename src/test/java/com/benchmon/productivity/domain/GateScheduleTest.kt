@@ -18,7 +18,13 @@ class GateScheduleTest {
         assertEquals(epoch(20), GateSchedule.expiryAt("22:00", "20:00", date, zone))
         assertEquals(epoch(20), GateSchedule.expiryAt(null, "20:00", date, zone))
         assertEquals(epoch(22), GateSchedule.expiryAt("22:00", null, date, zone))
-        assertEquals(epoch(0, day = date.plusDays(1)), GateSchedule.expiryAt(null, null, date, zone))
+        assertEquals(epoch(2, day = date.plusDays(1)), GateSchedule.expiryAt(null, null, date, zone))
+    }
+
+    @Test
+    fun expiry_rollsAfterMidnightTimesIntoLogicalDay() {
+        assertEquals(epoch(1, 30, date.plusDays(1)), GateSchedule.expiryAt(null, "01:30", date, zone))
+        assertEquals(epoch(2, 0, date.plusDays(1)), GateSchedule.expiryAt("end_of_day", null, date, zone))
     }
 
     @Test

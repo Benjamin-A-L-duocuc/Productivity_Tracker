@@ -12,6 +12,7 @@ data class GoalSummary(
     val priority: Int?,
     val timeWindowStart: LocalDate? = null,
     val timeWindowEnd: LocalDate? = null,
+    val reward: String? = null,
 )
 
 data class BankModel(

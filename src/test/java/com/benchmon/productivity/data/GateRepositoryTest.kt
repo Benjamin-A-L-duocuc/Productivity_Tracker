@@ -198,6 +198,33 @@ class GateRepositoryTest {
     }
 
     @Test
+    fun session_staysUnlockedPastMidnightUntilLogicalDayResets() = runBlocking {
+        val habits = FakeHabitDao()
+        val checks = FakeHabitCheckDao()
+        val events = FakeGateEventDao()
+        val habitId = habits.insert(HabitEntity(name = "Stretch", section = "morning", createdAt = 1))
+        val habit = habits.byId(habitId)!!
+        checks.insert(HabitCheckEntity(habitId = habitId, date = date.toString(), checkedAt = 1))
+        val repository = repository(
+            habitDao = habits,
+            habitCheckDao = checks,
+            gateEventDao = events,
+        )
+        val ruleId = repository.createRule("com.x", "X", listOf(habitOption(habit)))
+
+        assertTrue(repository.ensureSession(ruleId)!!.unlocked)
+
+        nowMillis = date.plusDays(1).atTime(0, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val afterMidnight = repository.ensureSession(ruleId)!!
+        assertTrue(afterMidnight.unlocked)
+        assertEquals("unlocked", events.events.last().eventType)
+
+        nowMillis = date.plusDays(1).atTime(2, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val afterReset = repository.ensureSession(ruleId)!!
+        assertFalse(afterReset.unlocked)
+    }
+
+    @Test
     fun bypass_isLoggedButDoesNotUnlockTheDay() = runBlocking {
         val goals = FakeGoalDao()
         val habits = FakeHabitDao()

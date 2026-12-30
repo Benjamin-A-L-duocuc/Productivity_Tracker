@@ -35,6 +35,7 @@ class TodayRepositoryTest {
         habitGroupMemberDao: HabitGroupMemberDao = FakeHabitGroupMemberDao(),
         reflectionEventDao: ReflectionEventDao = FakeReflectionEventDao(),
         settingDao: SettingDao = FakeSettingDao(),
+        rewardDao: RewardDao = FakeRewardDao(),
     ) = TodayRepository(
         goalDao = goalDao,
         habitDao = habitDao,
@@ -45,6 +46,7 @@ class TodayRepositoryTest {
         habitGroupMemberDao = habitGroupMemberDao,
         reflectionEventDao = reflectionEventDao,
         settingDao = settingDao,
+        rewardDao = rewardDao,
         clock = clock(),
     )
 
@@ -232,6 +234,63 @@ class TodayRepositoryTest {
         val payload = reflections.events.single().payload.orEmpty()
         assertTrue(payload.contains("\"days_away\":3"))
         assertTrue(payload.contains("\"bullshit_percent\":40"))
+    }
+
+    @Test
+    fun subGoals_areVisibleOnToday() = runBlocking {
+        val goalDao = FakeGoalDao()
+        val big = goalDao.insert(
+            GoalEntity(title = "Career", type = "big", status = "bank", createdAt = 1, updatedAt = 1),
+        )
+        val active = goalDao.insert(
+            GoalEntity(
+                title = "Tutor Side Gig",
+                type = "medium",
+                parentId = big,
+                status = "active",
+                priority = 10,
+                createdAt = 2,
+                updatedAt = 2,
+            ),
+        )
+        val subGoal = goalDao.insert(
+            GoalEntity(
+                title = "Make first 500",
+                type = "small",
+                parentId = active,
+                status = "free_time",
+                createdAt = 3,
+                updatedAt = 3,
+            ),
+        )
+        val subAction = goalDao.insert(
+            GoalEntity(
+                title = "Send invoice",
+                type = "action",
+                parentId = subGoal,
+                createdAt = 4,
+                updatedAt = 4,
+            ),
+        )
+        val rewardDao = FakeRewardDao().apply {
+            rewards.add(RewardEntity(goalId = subGoal, body = "TCG start"))
+        }
+        val repository = repository(goalDao = goalDao, rewardDao = rewardDao)
+        repository.setActionChecked(subAction, checked = true)
+
+        val model = repository.loadToday()
+
+        val activeBlock = model.activeGoals.single()
+        assertEquals("Career", activeBlock.parentTitle)
+        val nested = activeBlock.subGoals.single()
+        assertEquals(subGoal, nested.id)
+        assertEquals("free_time", nested.status)
+        assertTrue(nested.actions.single().checked)
+        assertEquals("TCG start", nested.reward)
+        assertEquals(10, activeBlock.priority)
+
+        assertTrue(model.freeTimeGoals.isEmpty())
+        assertEquals("1 of 1 actions · Morning 0/0", model.activitySummary)
     }
 
     @Test

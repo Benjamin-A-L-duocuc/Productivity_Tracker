@@ -390,6 +390,14 @@ private fun GoalRow(goal: GoalSummary, onOpen: (GoalSummary) -> Unit) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                goal.reward?.let { reward ->
+                    Text(
+                        "Reward: $reward",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             Text("Manage", style = MaterialTheme.typography.labelLarge)
         }
@@ -422,6 +430,14 @@ private fun GoalActionsDialog(
                         "Parent: ${goal.parentTitle}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                goal.reward?.let { reward ->
+                    Text(
+                        "Reward: $reward",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(Modifier.height(4.dp))

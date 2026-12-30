@@ -10,6 +10,20 @@ data class ActionItem(
     val checked: Boolean,
 )
 
+data class SubGoalBlock(
+    val id: Long,
+    val title: String,
+    val type: String,
+    val status: String,
+    val priority: Int? = null,
+    val actions: List<ActionItem> = emptyList(),
+    val subGoals: List<SubGoalBlock> = emptyList(),
+    val callout: String? = null,
+    val reward: String? = null,
+) {
+    fun allActions(): List<ActionItem> = actions + subGoals.flatMap { it.allActions() }
+}
+
 data class ActiveGoalBlock(
     val id: Long,
     val title: String,
@@ -17,16 +31,26 @@ data class ActiveGoalBlock(
     val type: String,
     val actions: List<ActionItem>,
     val callout: String? = null,
-)
+    val parentTitle: String? = null,
+    val subGoals: List<SubGoalBlock> = emptyList(),
+    val reward: String? = null,
+) {
+    fun allActions(): List<ActionItem> = actions + subGoals.flatMap { it.allActions() }
+}
 
 data class FreeTimeGoal(
     val id: Long,
     val title: String,
-    val priority: Int,
+    val priority: Int?,
     val type: String,
     val actions: List<ActionItem>,
     val callout: String? = null,
-)
+    val parentTitle: String? = null,
+    val subGoals: List<SubGoalBlock> = emptyList(),
+    val reward: String? = null,
+) {
+    fun allActions(): List<ActionItem> = actions + subGoals.flatMap { it.allActions() }
+}
 
 data class HiatusPrompt(
     val daysAway: Int,
@@ -57,7 +81,12 @@ data class GoalWithActions(
     val type: String = "",
     val actions: List<ActionItem>,
     val callout: String? = null,
-)
+    val parentTitle: String? = null,
+    val subGoals: List<SubGoalBlock> = emptyList(),
+    val reward: String? = null,
+) {
+    fun allActions(): List<ActionItem> = actions + subGoals.flatMap { it.allActions() }
+}
 
 data class TodayInput(
     val date: LocalDate,
@@ -75,8 +104,8 @@ fun buildTodayModel(input: TodayInput): TodayModel {
     val prioritySplit = active.joinToString(" · ") { (it.priority ?: 0).toString() }
 
     val visible = active + input.freeTimeGoals
-    val totalActions = visible.sumOf { it.actions.size }
-    val checkedActions = visible.sumOf { goal -> goal.actions.count { it.checked } }
+    val totalActions = visible.sumOf { it.allActions().size }
+    val checkedActions = visible.sumOf { goal -> goal.allActions().count { it.checked } }
 
     val morning = input.habitSections.firstOrNull { it.section == "morning" }
         ?: HabitSectionStatus("morning", 0, 0)
@@ -88,12 +117,32 @@ fun buildTodayModel(input: TodayInput): TodayModel {
         activitySummary = "$checkedActions of $totalActions actions · Morning ${morning.checked}/${morning.total}",
         prioritySplit = prioritySplit,
         activeGoals = active.map {
-            ActiveGoalBlock(it.id, it.title, it.priority ?: 0, it.type, it.actions, it.callout)
+            ActiveGoalBlock(
+                id = it.id,
+                title = it.title,
+                priority = it.priority ?: 0,
+                type = it.type,
+                actions = it.actions,
+                callout = it.callout,
+                parentTitle = it.parentTitle,
+                subGoals = it.subGoals,
+                reward = it.reward,
+            )
         },
         freeTimeGoals = input.freeTimeGoals
             .sortedWith(compareByDescending<GoalWithActions> { it.priority ?: 0 }.thenBy { it.id })
             .map {
-                FreeTimeGoal(it.id, it.title, it.priority ?: 0, it.type, it.actions, it.callout)
+                FreeTimeGoal(
+                    id = it.id,
+                    title = it.title,
+                    priority = it.priority,
+                    type = it.type,
+                    actions = it.actions,
+                    callout = it.callout,
+                    parentTitle = it.parentTitle,
+                    subGoals = it.subGoals,
+                    reward = it.reward,
+                )
             },
         habitSections = input.habitSections,
         habitsChip = "Morning ${morning.checked}/${morning.total} · Night ${night.checked}/${night.total}",

@@ -10,6 +10,7 @@ import com.benchmon.productivity.domain.HabitSectionStatus
 import com.benchmon.productivity.domain.HabitsModel
 import com.benchmon.productivity.domain.HiatusPrompt
 import com.benchmon.productivity.domain.RoutineSummary
+import com.benchmon.productivity.domain.SubGoalBlock
 import com.benchmon.productivity.domain.TimeWindow
 import com.benchmon.productivity.domain.TodayInput
 import com.benchmon.productivity.domain.TodayModel
@@ -30,6 +31,7 @@ class TodayRepository(
     private val habitGroupMemberDao: HabitGroupMemberDao,
     private val reflectionEventDao: ReflectionEventDao,
     private val settingDao: SettingDao,
+    private val rewardDao: RewardDao,
     private val clock: Clock,
 ) {
     suspend fun loadToday(): TodayModel = withContext(Dispatchers.IO) {
@@ -42,8 +44,45 @@ class TodayRepository(
         val checkedActions = actionCheckDao.checkedGoalIds(dateString).toSet()
         val checkedHabits = habitCheckDao.checkedHabitIds(dateString).toSet()
 
-        val active = goalDao.activeGoals().map { it.toGoalWithActions(checkedActions, date) }
-        val freeTime = goalDao.freeTimeGoals().map { it.toGoalWithActions(checkedActions, date) }
+        val allGoals = goalDao.all()
+        val byId = allGoals.associateBy { it.id }
+        val childrenByParent = allGoals.groupBy { it.parentId }
+        val rewards = allGoals.mapNotNull { goal ->
+            rewardDao.firstFor(goal.id)?.let { goal.id to it.body }
+        }.toMap()
+
+        val active = allGoals
+            .filter { it.status == "active" }
+            .sortedWith(compareByDescending<GoalEntity> { it.priority ?: 0 }.thenBy { it.id })
+            .map {
+                it.toGoalWithActions(
+                    byId,
+                    childrenByParent,
+                    checkedActions,
+                    date,
+                    includeActions = true,
+                    rewards = rewards,
+                )
+            }
+        val freeTime = allGoals
+            .filter { it.status == "free_time" }
+            .filter { goal ->
+                ancestorIds(goal, byId).none { ancestorId ->
+                    val ancestor = byId[ancestorId]
+                    ancestor?.status == "active" || ancestor?.status == "free_time"
+                }
+            }
+            .sortedWith(compareByDescending<GoalEntity> { it.priority ?: 0 }.thenBy { it.id })
+            .map {
+                it.toGoalWithActions(
+                    byId,
+                    childrenByParent,
+                    checkedActions,
+                    date,
+                    includeActions = true,
+                    rewards = rewards,
+                )
+            }
 
         val sections = SECTIONS.map { section ->
             val habits = habitDao.bySection(section)
@@ -253,11 +292,15 @@ class TodayRepository(
         withContext(Dispatchers.IO) { habitGroupDao.deleteById(routineId) }
     }
 
-    private suspend fun GoalEntity.toGoalWithActions(
+    private fun GoalEntity.toGoalWithActions(
+        byId: Map<Long, GoalEntity>,
+        childrenByParent: Map<Long?, List<GoalEntity>>,
         checked: Set<Long>,
         today: LocalDate,
+        includeActions: Boolean,
+        rewards: Map<Long, String>,
     ): GoalWithActions {
-        val actions = goalDao.actionsFor(id).map { ActionItem(it.id, it.title, it.id in checked) }
+        val actions = if (includeActions) actionsOf(this, childrenByParent, checked) else emptyList()
         return GoalWithActions(
             id = id,
             title = title,
@@ -265,7 +308,88 @@ class TodayRepository(
             type = type,
             actions = actions,
             callout = windowCallout(today),
+            parentTitle = parentTitle(this, byId),
+            subGoals = subGoalsFor(id, childrenByParent, checked, today, includeActions, rewards),
+            reward = rewards[id],
         )
+    }
+
+    private fun actionsOf(
+        goal: GoalEntity,
+        childrenByParent: Map<Long?, List<GoalEntity>>,
+        checked: Set<Long>,
+    ): List<ActionItem> = childrenByParent[goal.id].orEmpty()
+        .filter { it.type == "action" && it.status != "archived" }
+        .sortedWith(compareBy<GoalEntity> { it.createdAt }.thenBy { it.id })
+        .map { ActionItem(it.id, it.title, it.id in checked) }
+
+    private fun subGoalsFor(
+        parentId: Long,
+        childrenByParent: Map<Long?, List<GoalEntity>>,
+        checked: Set<Long>,
+        today: LocalDate,
+        includeActions: Boolean,
+        rewards: Map<Long, String>,
+        depth: Int = 0,
+    ): List<SubGoalBlock> {
+        if (depth >= 32) return emptyList()
+        return childrenByParent[parentId].orEmpty()
+            .filter { it.type != "action" && it.status != "achieved" && it.status != "archived" }
+            .sortedWith(compareBy<GoalEntity> { it.createdAt }.thenBy { it.id })
+            .map { child ->
+                val actions = if (
+                    includeActions && (child.status == "active" || child.status == "free_time")
+                ) {
+                    actionsOf(child, childrenByParent, checked)
+                } else {
+                    emptyList()
+                }
+                SubGoalBlock(
+                    id = child.id,
+                    title = child.title,
+                    type = child.type,
+                    status = child.status,
+                    priority = child.priority,
+                    actions = actions,
+                    subGoals = subGoalsFor(
+                        parentId = child.id,
+                        childrenByParent = childrenByParent,
+                        checked = checked,
+                        today = today,
+                        includeActions = includeActions,
+                        rewards = rewards,
+                        depth = depth + 1,
+                    ),
+                    callout = child.windowCallout(today),
+                    reward = rewards[child.id],
+                )
+            }
+    }
+
+    private fun ancestorIds(goal: GoalEntity, byId: Map<Long, GoalEntity>): List<Long> {
+        val ids = mutableListOf<Long>()
+        var current = goal.parentId?.let { byId[it] }
+        var guard = 0
+        while (current != null && guard < 32) {
+            ids.add(current.id)
+            current = current.parentId?.let { byId[it] }
+            guard++
+        }
+        return ids
+    }
+
+    private fun parentTitle(goal: GoalEntity, byId: Map<Long, GoalEntity>): String? {
+        val titles = mutableListOf<String>()
+        var current = goal.parentId?.let { byId[it] }
+        var guard = 0
+        while (current != null && guard < 32) {
+            if (current.status != "achieved" && current.status != "archived") {
+                titles.add(0, current.title)
+            }
+            current = current.parentId?.let { byId[it] }
+            guard++
+        }
+        return titles.takeIf { it.isNotEmpty() }?.joinToString(" › ")
     }
 
     private suspend fun detectHiatus(today: LocalDate): HiatusPrompt? {

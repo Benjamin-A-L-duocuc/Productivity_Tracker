@@ -57,6 +57,7 @@ class ProductivityApp : Application() {
             habitGroupMemberDao = database.habitGroupMemberDao(),
             reflectionEventDao = database.reflectionEventDao(),
             settingDao = database.settingDao(),
+            rewardDao = database.rewardDao(),
             clock = clock,
         )
         goalRepository = GoalRepository(

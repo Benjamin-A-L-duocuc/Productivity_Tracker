@@ -74,6 +74,42 @@ class TodayModelBuilderTest {
     }
 
     @Test
+    fun subGoalsAndRewards_areCarriedThrough() {
+        val input = input().copy(
+            activeGoals = listOf(
+                GoalWithActions(
+                    id = 1,
+                    title = "Ship portfolio",
+                    priority = 10,
+                    parentTitle = "Career",
+                    actions = emptyList(),
+                    reward = "New keyboard",
+                    subGoals = listOf(
+                        SubGoalBlock(
+                            id = 2,
+                            title = "Publish",
+                            type = "small",
+                            status = "active",
+                            priority = 5,
+                            actions = listOf(ActionItem(21, "Deploy", true)),
+                            reward = "Book",
+                        ),
+                    ),
+                ),
+            ),
+            freeTimeGoals = emptyList(),
+        )
+
+        val model = buildTodayModel(input)
+
+        assertEquals("Career", model.activeGoals.single().parentTitle)
+        assertEquals("New keyboard", model.activeGoals.single().reward)
+        assertEquals(listOf(2L), model.activeGoals.single().subGoals.map { it.id })
+        assertEquals("Book", model.activeGoals.single().subGoals.single().reward)
+        assertEquals("1 of 1 actions · Morning 2/4", model.activitySummary)
+    }
+
+    @Test
     fun selfMessagePassthrough() {
         assertEquals("Edit me", buildTodayModel(input()).selfMessage)
     }

@@ -19,7 +19,7 @@ class GoalRepository(
     suspend fun loadBank(): BankModel {
         val all = goalDao.all()
         val byId = all.associateBy { it.id }
-        fun section(status: String): List<GoalSummary> = all
+        suspend fun section(status: String): List<GoalSummary> = all
             .filter { it.status == status }
             .sortedWith(compareByDescending<GoalEntity> { it.priority ?: 0 }.thenBy { it.id })
             .map { it.toSummary(byId) }
@@ -317,7 +317,7 @@ class GoalRepository(
         return result
     }
 
-    private fun GoalEntity.toSummary(byId: Map<Long, GoalEntity>): GoalSummary = GoalSummary(
+    private suspend fun GoalEntity.toSummary(byId: Map<Long, GoalEntity>): GoalSummary = GoalSummary(
         id = id,
         title = title,
         type = type,
@@ -331,5 +331,6 @@ class GoalRepository(
         timeWindowEnd = timeWindowEnd?.let {
             Instant.ofEpochMilli(it).atZone(clock.zone()).toLocalDate()
         },
+        reward = rewardDao.firstFor(id)?.body,
     )
 }

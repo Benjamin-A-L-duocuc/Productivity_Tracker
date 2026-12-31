@@ -44,6 +44,8 @@ data class GateSession(
     val expiryAt: Long?,
     val evaluation: GateEvaluation,
     val message: String?,
+    val bypassAttemptsRemaining: Int = 0,
+    val bypassAttemptsLimit: Int = 0,
 )
 
 data class GateRuleSummary(

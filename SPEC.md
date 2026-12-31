@@ -106,6 +106,8 @@ No percentage completion exists on any goal. Goal state = status only.
 - Routine = `habit_group` with member habits.
 - Check: `habit_check` (one per habit per local date). No confirmation.
 - Habits tab is the only place to manage habits and routines.
+- Shows a 52-week calendar heatmap shaded by % of due active habits
+  completed each logical day; archived habits excluded.
 
 ## 12. Gate rules (configured in Settings → Gate rules)
 - One rule per app package.
@@ -131,21 +133,36 @@ No percentage completion exists on any goal. Goal state = status only.
 ## 13. Emergency bypass
 - Red button top-left of the gate overlay.
 - Requires 5 taps within ≤ 2 seconds total.
-- Immediately unlocks; no confirmation, no modal, no toast.
+- Unlocks immediately for a configured duration (default 10 minutes,
+  configurable 1–120 in Settings → Gate rules).
+- Limited to a shared daily quota of attempts across all gated apps
+  (default 3 per logical day, configurable 0–20 in Settings → Gate rules).
+- The overlay displays the attempts available today. At 0, the 5-tap
+  bypass does nothing and the app stays locked.
+- No confirmation, no modal, no toast.
+- Tab changes, back presses, IME toggles, and system UI do not re-lock
+  early; only the timer expiry (or a day change) does.
+- On expiry, requirements are evaluated silently (no `relocked` event).
 - Logs bypass_event + gate_event(bypassed).
-- Never surfaced in any UI, reflection, or review.
+- Never surfaced in any UI, reflection, or review, except the overlay's
+  remaining-attempts line.
 
 ## 14. Today view
 Top → bottom:
 1. Date + "today's activity" summary (e.g., "3 of 7 actions · Morning 2/4").
-2. Active (big-3) blocks: title, priority, actions indented beneath.
-3. Free-time accordion (collapsed by default): same structure, diff color.
-4. Habits chip: `Morning 2/4 · Night 0/3`.
-5. Time-window banners inline at the top of their section (if any).
-6. Single self-message tile (context = general).
-7. Re-entry card (if hiatus detected) — below the fold, non-blocking.
+2. 52-week action heatmap, shaded by % of visible actions completed.
+3. Active (big-3) blocks: title, priority, actions indented beneath.
+4. Free-time accordion (collapsed by default): same structure, diff color.
+5. Habits chip: `Morning 2/4 · Night 0/3`.
+6. Time-window banners inline at the top of their section (if any).
+7. Single self-message tile (context = general).
+8. Re-entry card (if hiatus detected) — below the fold, non-blocking.
 
 Today writes: check/uncheck actions; open goal detail; deep-link from overlay.
+
+Heatmaps: 52 logical days ending today; cell buckets by completion ratio:
+no data, 0%, 1–24%, 25–49%, 50–74%, 75–99%, 100%. Tap a day to see
+`completed/total` and percentage. Future cells are blank.
 
 ## 15. Re-entry after hiatus
 - Trigger: last_open_date < today − 1 (yesterday missed entirely).

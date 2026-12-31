@@ -12,8 +12,11 @@
 - D8.  Single parent per goal; multiple categories allowed.
 - D9.  Friction only on the listed actions (SPEC §20). Everything else
        is zero-friction.
-- D10. Emergency bypass = 5 taps in ≤ 2s, top-left, silent. Never surfaced
-       in review or reflection.
+- D10. Emergency bypass = 5 taps in ≤ 2s, top-left, silent, for a
+       configurable duration (default 10 min, 1–120). Shared daily quota
+       across all gated apps (default 3 per logical day, 0–20), shown on the
+       overlay; at 0 the bypass is disabled. Never surfaced in review or
+       reflection. Expiry re-evaluates requirements silently.
 - D11. No freeze / skip days. Streaks are not a metric. Metric is
        "showed up % over window."
 - D12. Time-window callout = 30% remaining, rounded to nearest day, min 1
@@ -33,3 +36,7 @@
 - D22. Gate action requirements must reference an action whose parent chain
        includes a big-3 goal. Enforced at config time.
 - D23. Demote returns to Bank by default. Priority rebalance enforced.
+- D24. Calendar heatmaps show the last 52 logical days as shaded cells:
+       completion % of due active habits on Habits, and of visible actions
+       on Today. Archived habits and hidden actions are never counted.
+       Buckets: no data, 0%, 1–24%, 25–49%, 50–74%, 75–99%, 100%.

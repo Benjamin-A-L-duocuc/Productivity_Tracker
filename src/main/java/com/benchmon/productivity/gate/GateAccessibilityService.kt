@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -39,15 +40,19 @@ class GateAccessibilityService : AccessibilityService() {
     private var overlayView: View? = null
     private var overlayPackage: String? = null
     private var overlayRuleId: Long? = null
+    private var overlayBypassRemaining = 0
+    private var bypassAttemptInFlight = false
     private var lastForegroundPackage: String? = null
     private var currentPackage: String? = null
     private var primaryFailed = false
     private val bypassSession = BypassSession()
+    private var imePackages: Set<String> = emptySet()
     private lateinit var repository: GateRepository
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        imePackages = loadImePackages()
         repository = (application as ProductivityApp).gateRepository
     }
 
@@ -64,14 +69,17 @@ class GateAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        currentPackage = pkg
-        bypassSession.onForeground(pkg)
+        if (pkg == SYSTEM_UI_PACKAGE || isImePackage(pkg)) return
 
         if (pkg == packageName) {
-            lastForegroundPackage = pkg
-            cancelRelock()
+            if (event.className?.toString() == MainActivity::class.java.name) {
+                currentPackage = pkg
+                lastForegroundPackage = pkg
+                hideOverlay()
+            }
             return
         }
+        currentPackage = pkg
         if (pkg == lastForegroundPackage) return
         lastForegroundPackage = pkg
         if (!::repository.isInitialized) return
@@ -80,15 +88,17 @@ class GateAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun handlePackage(pkg: String) {
+        if (currentPackage != pkg) return
         val rule = repository.ruleForPackage(pkg)
+        if (currentPackage != pkg) return
         if (rule == null || !rule.enabled) {
-            if (currentPackage == pkg) hideOverlay()
-            cancelRelock()
+            hideOverlay()
             return
         }
-        if (bypassSession.isBypassed(pkg)) {
+        val now = System.currentTimeMillis()
+        bypassSession.expiryAt(pkg, now)?.let { expiry ->
             hideOverlay()
-            cancelRelock()
+            scheduleRelock(pkg, expiry)
             return
         }
         val session = repository.ensureSession(rule.id) ?: return
@@ -113,6 +123,7 @@ class GateAccessibilityService : AccessibilityService() {
         val delay = expiryAt - System.currentTimeMillis()
         if (delay <= 0L) return
         val runnable = Runnable {
+            relockRunnable = null
             if (currentPackage == pkg) {
                 scope.launch { handlePackage(pkg) }
             }
@@ -129,6 +140,7 @@ class GateAccessibilityService : AccessibilityService() {
     private fun showOverlay(session: GateSession, ruleId: Long) {
         hideOverlay()
         bypassTaps.reset()
+        overlayBypassRemaining = session.bypassAttemptsRemaining
         if (tryAddOverlay(session, ruleId, OverlayStrategy.choose(primaryFailed = false))) return
         primaryFailed = true
         tryAddOverlay(session, ruleId, OverlayStrategy.choose(primaryFailed = true))
@@ -158,6 +170,8 @@ class GateAccessibilityService : AccessibilityService() {
         overlayView = null
         overlayPackage = null
         overlayRuleId = null
+        overlayBypassRemaining = 0
+        bypassTaps.reset()
     }
 
     private fun overlayParams(kind: OverlayKind): WindowManager.LayoutParams {
@@ -248,6 +262,20 @@ class GateAccessibilityService : AccessibilityService() {
                 ),
             )
         }
+
+        val remaining = session.bypassAttemptsRemaining
+        card.addView(
+            textView(
+                text = if (remaining <= 0) {
+                    "Emergency bypass: no attempts left today"
+                } else {
+                    "Emergency bypass: $remaining of ${session.bypassAttemptsLimit} attempts left today"
+                },
+                sizeSp = 13f,
+                color = if (remaining <= 0) Color.rgb(230, 110, 110) else Color.rgb(230, 180, 100),
+                topPaddingDp = 12,
+            ),
+        )
 
         val message = session.message
         if (!message.isNullOrBlank()) {
@@ -373,15 +401,42 @@ class GateAccessibilityService : AccessibilityService() {
     private var bypassTaps = BypassTapTracker()
 
     private fun registerBypassTap(ruleId: Long) {
+        if (bypassAttemptInFlight) return
+        if (overlayBypassRemaining <= 0) return
         if (!bypassTaps.tap(SystemClock.elapsedRealtime())) return
 
         val pkg = overlayPackage ?: currentPackage ?: return
-        bypassSession.mark(pkg)
-        hideOverlay()
-        cancelRelock()
+        bypassAttemptInFlight = true
         scope.launch {
-            repository.logBypass(ruleId)
+            val expiry = runCatching { repository.logBypass(ruleId) }.getOrNull()
+            bypassAttemptInFlight = false
+            if (expiry != null && expiry > System.currentTimeMillis()) {
+                bypassSession.mark(pkg, expiry)
+                if (currentPackage == pkg) {
+                    hideOverlay()
+                    cancelRelock()
+                    scheduleRelock(pkg, expiry)
+                }
+            } else if (currentPackage == pkg) {
+                hideOverlay()
+                handlePackage(pkg)
+            }
         }
+    }
+
+    private fun loadImePackages(): Set<String> {
+        val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        return manager?.enabledInputMethodList
+            ?.mapNotNull { it.packageName }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    private fun isImePackage(pkg: String): Boolean {
+        if (pkg in imePackages) return true
+        val refreshed = loadImePackages()
+        if (refreshed != imePackages) imePackages = refreshed
+        return pkg in imePackages
     }
 
     private fun textView(
@@ -408,6 +463,8 @@ class GateAccessibilityService : AccessibilityService() {
         ).toInt()
 
     companion object {
+        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
         var instance: GateAccessibilityService? = null
             private set
     }

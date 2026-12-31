@@ -28,7 +28,10 @@ Invariants:
 | State | Event | Next state | Side effects |
 |---|---|---|---|
 | locked | all requirements satisfied | unlocked | log gate_event(unlocked) |
-| locked | 5-tap bypass | unlocked (bypass) | log bypass_event; log gate_event(bypassed) |
+| locked | 5-tap bypass (attempts left) | unlocked (bypass, timed) | consume global daily attempt; log bypass_event with expiry; log gate_event(bypassed); schedule relock |
+| locked | 5-tap bypass (no attempts left) | locked | no-op; overlay shows 0 attempts left |
+| unlocked (bypass) | bypass expiry reached | locked unless requirements met | silent re-evaluation; no relocked event |
+| unlocked (bypass) | tab/back/IME/system event | unchanged | no re-lock, no log |
 | unlocked | relock_at reached | locked | log gate_event(relocked) |
 | unlocked | day change | locked | silent |
 | locked | day change | locked | silent |

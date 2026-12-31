@@ -77,6 +77,9 @@ interface HabitCheckDao {
     @Query("SELECT habit_id FROM habit_check WHERE date BETWEEN :start AND :end")
     suspend fun checkedHabitIdsBetween(start: String, end: String): List<Long>
 
+    @Query("SELECT * FROM habit_check WHERE date BETWEEN :start AND :end")
+    suspend fun between(start: String, end: String): List<HabitCheckEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(check: HabitCheckEntity): Long
 
@@ -206,6 +209,15 @@ interface GateEventDao {
 
 @Dao
 interface BypassEventDao {
+    @Query(
+        "SELECT * FROM bypass_event WHERE app_rule_id = :ruleId AND occurred_at BETWEEN :start AND :end " +
+            "ORDER BY occurred_at DESC, id DESC LIMIT 1",
+    )
+    suspend fun latestBetween(ruleId: Long, start: Long, end: Long): BypassEventEntity?
+
+    @Query("SELECT COUNT(*) FROM bypass_event WHERE occurred_at BETWEEN :start AND :end")
+    suspend fun countBetween(start: Long, end: Long): Int
+
     @Insert
     suspend fun insert(event: BypassEventEntity): Long
 }

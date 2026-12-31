@@ -7,6 +7,7 @@ import com.benchmon.productivity.data.AppDatabase
 import com.benchmon.productivity.data.BackupRepository
 import com.benchmon.productivity.data.GateRepository
 import com.benchmon.productivity.data.GoalRepository
+import com.benchmon.productivity.data.HeatmapRepository
 import com.benchmon.productivity.data.ReviewRepository
 import com.benchmon.productivity.data.Seed
 import com.benchmon.productivity.data.TodayRepository
@@ -30,6 +31,9 @@ class ProductivityApp : Application() {
         private set
 
     lateinit var reviewRepository: ReviewRepository
+        private set
+
+    lateinit var heatmapRepository: HeatmapRepository
         private set
 
     lateinit var backupRepository: BackupRepository
@@ -79,11 +83,19 @@ class ProductivityApp : Application() {
             habitCheckDao = database.habitCheckDao(),
             actionCheckDao = database.actionCheckDao(),
             messageTemplateDao = database.messageTemplateDao(),
+            settingDao = database.settingDao(),
             clock = clock,
             transaction = transaction,
         )
         reviewRepository = ReviewRepository(
             goalDao = database.goalDao(),
+            actionCheckDao = database.actionCheckDao(),
+            clock = clock,
+        )
+        heatmapRepository = HeatmapRepository(
+            goalDao = database.goalDao(),
+            habitDao = database.habitDao(),
+            habitCheckDao = database.habitCheckDao(),
             actionCheckDao = database.actionCheckDao(),
             clock = clock,
         )

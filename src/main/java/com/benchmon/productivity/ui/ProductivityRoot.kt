@@ -23,8 +23,10 @@ import androidx.compose.ui.Modifier
 import com.benchmon.productivity.data.BackupRepository
 import com.benchmon.productivity.data.GateRepository
 import com.benchmon.productivity.data.GoalRepository
+import com.benchmon.productivity.data.HeatmapRepository
 import com.benchmon.productivity.data.ReviewRepository
 import com.benchmon.productivity.data.TodayRepository
+import com.benchmon.productivity.domain.HeatmapModel
 import com.benchmon.productivity.domain.TodayModel
 import com.benchmon.productivity.notify.DailyReminderController
 import kotlinx.coroutines.launch
@@ -37,12 +39,14 @@ fun ProductivityRoot(
     goalRepository: GoalRepository,
     gateRepository: GateRepository,
     reviewRepository: ReviewRepository,
+    heatmapRepository: HeatmapRepository,
     backupRepository: BackupRepository,
     reminderController: DailyReminderController,
     initialTab: Int = 2,
 ) {
     var selected by rememberSaveable { mutableIntStateOf(initialTab) }
     var today by remember { mutableStateOf<TodayModel?>(null) }
+    var todayHeatmap by remember { mutableStateOf<HeatmapModel?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(initialTab) { selected = initialTab }
@@ -50,6 +54,7 @@ fun ProductivityRoot(
     LaunchedEffect(selected) {
         if (selected == 2) {
             today = todayRepository.loadToday()
+            todayHeatmap = heatmapRepository.loadActionsHeatmap()
         }
     }
 
@@ -57,6 +62,7 @@ fun ProductivityRoot(
         scope.launch {
             todayRepository.setActionChecked(id, checked)
             today = todayRepository.loadToday()
+            todayHeatmap = heatmapRepository.loadActionsHeatmap()
         }
     }
 
@@ -86,13 +92,18 @@ fun ProductivityRoot(
             1 -> BankScreen(goalRepository, Modifier.padding(padding))
             2 -> TodayScreen(
                 model = today,
+                heatmap = todayHeatmap,
                 onToggleAction = onToggleAction,
                 onHiatusAnswer = { daysAway, answer, percent ->
                     todayRepository.recordHiatus(daysAway, answer, percent)
                 },
                 modifier = Modifier.padding(padding),
             )
-            3 -> HabitsScreen(todayRepository, Modifier.padding(padding))
+            3 -> HabitsScreen(
+                repository = todayRepository,
+                heatmapRepository = heatmapRepository,
+                modifier = Modifier.padding(padding),
+            )
             4 -> SettingsScreen(
                 repository = goalRepository,
                 gateRepository = gateRepository,

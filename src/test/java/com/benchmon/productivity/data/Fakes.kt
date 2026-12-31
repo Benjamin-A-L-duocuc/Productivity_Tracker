@@ -91,6 +91,10 @@ class FakeHabitCheckDao : HabitCheckDao {
     override suspend fun checkedHabitIdsBetween(start: String, end: String): List<Long> =
         checks.filter { it.second in start..end }.map { it.first }
 
+    override suspend fun between(start: String, end: String): List<HabitCheckEntity> =
+        checks.filter { it.second in start..end }
+            .map { HabitCheckEntity(habitId = it.first, date = it.second, checkedAt = 0) }
+
     override suspend fun insert(check: HabitCheckEntity): Long =
         if (checks.add(check.habitId to check.date)) 1 else -1
 
@@ -285,6 +289,13 @@ class FakeGateEventDao : GateEventDao {
 
 class FakeBypassEventDao : BypassEventDao {
     val events = mutableListOf<BypassEventEntity>()
+
+    override suspend fun latestBetween(ruleId: Long, start: Long, end: Long): BypassEventEntity? =
+        events.filter { it.appRuleId == ruleId && it.occurredAt in start..end }
+            .maxByOrNull { it.occurredAt }
+
+    override suspend fun countBetween(start: Long, end: Long): Int =
+        events.count { it.occurredAt in start..end }
 
     override suspend fun insert(event: BypassEventEntity): Long {
         events.add(event)

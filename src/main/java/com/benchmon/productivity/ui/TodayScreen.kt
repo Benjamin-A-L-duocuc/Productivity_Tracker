@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.benchmon.productivity.domain.ActionItem
 import com.benchmon.productivity.domain.ActiveGoalBlock
 import com.benchmon.productivity.domain.FreeTimeGoal
+import com.benchmon.productivity.domain.HeatmapModel
 import com.benchmon.productivity.domain.HiatusPrompt
 import com.benchmon.productivity.domain.SubGoalBlock
 import com.benchmon.productivity.domain.TodayModel
@@ -57,6 +58,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TodayScreen(
     model: TodayModel?,
+    heatmap: HeatmapModel? = null,
     onToggleAction: (Long, Boolean) -> Unit,
     onHiatusAnswer: suspend (Int, String, Int?) -> String,
     modifier: Modifier = Modifier,
@@ -75,6 +77,16 @@ fun TodayScreen(
     ) {
         item {
             TodayHeader(model)
+        }
+        heatmap?.let { history ->
+            item {
+                HeatmapCard(
+                    title = "Action history",
+                    subtitle = "Last 52 weeks · shade by % of actions done",
+                    model = history,
+                    unitLabel = "actions",
+                )
+            }
         }
         item {
             BigThreeCard(model.activeGoals, model.prioritySplit, onToggleAction)

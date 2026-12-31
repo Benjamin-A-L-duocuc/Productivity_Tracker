@@ -60,9 +60,14 @@ fun GateSettingsSection(repository: GateRepository, modifier: Modifier = Modifie
     var editing by remember { mutableStateOf<GateRuleEdit?>(null) }
     var options by remember { mutableStateOf<GateEditorOptions?>(null) }
     var editorError by remember { mutableStateOf<String?>(null) }
+    var bypassMinutes by remember { mutableStateOf<Int?>(null) }
+    var bypassAttempts by remember { mutableStateOf<Int?>(null) }
+    var showBypassDialog by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
         rules = repository.loadRuleSummaries()
+        bypassMinutes = repository.bypassDurationMinutes()
+        bypassAttempts = repository.bypassMaxPerDay()
     }
 
     fun refreshStatus() {
@@ -133,6 +138,28 @@ fun GateSettingsSection(repository: GateRepository, modifier: Modifier = Modifie
             }
         }
 
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Emergency bypass", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "5 taps unlock the app for " +
+                            "${bypassMinutes ?: GateRepository.DEFAULT_BYPASS_DURATION_MINUTES} minutes. " +
+                            "${bypassAttempts ?: GateRepository.DEFAULT_BYPASS_MAX_PER_DAY} " +
+                            "attempt(s) per day across all apps.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { showBypassDialog = true }) { Text("Change") }
+            }
+        }
+
         val list = rules
         when {
             list == null -> CircularProgressIndicator()
@@ -186,6 +213,22 @@ fun GateSettingsSection(repository: GateRepository, modifier: Modifier = Modifie
                 }
             }
         }
+    }
+
+    if (showBypassDialog) {
+        BypassSettingsDialog(
+            currentMinutes = bypassMinutes ?: GateRepository.DEFAULT_BYPASS_DURATION_MINUTES,
+            currentAttempts = bypassAttempts ?: GateRepository.DEFAULT_BYPASS_MAX_PER_DAY,
+            onDismiss = { showBypassDialog = false },
+            onSave = { minutes, attempts ->
+                showBypassDialog = false
+                scope.launch {
+                    repository.setBypassDurationMinutes(minutes)
+                    repository.setBypassMaxPerDay(attempts)
+                    refresh()
+                }
+            },
+        )
     }
 
     if (showAppPicker) {
@@ -257,6 +300,75 @@ fun GateSettingsSection(repository: GateRepository, modifier: Modifier = Modifie
             },
         )
     }
+}
+
+@Composable
+private fun BypassSettingsDialog(
+    currentMinutes: Int,
+    currentAttempts: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int, Int) -> Unit,
+) {
+    var minutesText by remember { mutableStateOf(currentMinutes.toString()) }
+    var attemptsText by remember { mutableStateOf(currentAttempts.toString()) }
+    val minutes = minutesText.trim().toIntOrNull()
+    val attempts = attemptsText.trim().toIntOrNull()
+    val valid = minutes != null &&
+        minutes in GateRepository.MIN_BYPASS_DURATION_MINUTES..GateRepository.MAX_BYPASS_DURATION_MINUTES &&
+        attempts != null &&
+        attempts in GateRepository.MIN_BYPASS_MAX_PER_DAY..GateRepository.MAX_BYPASS_MAX_PER_DAY
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Emergency bypass") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { value -> minutesText = value.filter { it.isDigit() } },
+                    label = { Text("Unlocked minutes") },
+                    singleLine = true,
+                    supportingText = {
+                        Text(
+                            "${GateRepository.MIN_BYPASS_DURATION_MINUTES}-" +
+                                "${GateRepository.MAX_BYPASS_DURATION_MINUTES} minutes",
+                        )
+                    },
+                )
+                OutlinedTextField(
+                    value = attemptsText,
+                    onValueChange = { value -> attemptsText = value.filter { it.isDigit() } },
+                    label = { Text("Attempts per day") },
+                    singleLine = true,
+                    supportingText = {
+                        Text(
+                            "Shared across all gated apps. " +
+                                "${GateRepository.MIN_BYPASS_MAX_PER_DAY}-" +
+                                "${GateRepository.MAX_BYPASS_MAX_PER_DAY} per day.",
+                        )
+                    },
+                )
+                Text(
+                    "The gate stays unlocked for this long after a 5-tap emergency bypass, " +
+                        "then re-locks. Each bypass uses one attempt, and the overlay shows " +
+                        "how many attempts are left today.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    if (minutes != null && attempts != null) onSave(minutes, attempts)
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 private fun scheduleSuffix(rule: GateRuleSummary): String {

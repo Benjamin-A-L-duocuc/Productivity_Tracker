@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
                     goalRepository = app.goalRepository,
                     gateRepository = app.gateRepository,
                     reviewRepository = app.reviewRepository,
+                    heatmapRepository = app.heatmapRepository,
                     backupRepository = app.backupRepository,
                     reminderController = app.dailyReminderController,
                     initialTab = requestedTab.intValue,

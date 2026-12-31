@@ -7,6 +7,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -33,6 +34,7 @@ class GateRepositoryTest {
         habitGroupDao: FakeHabitGroupDao = FakeHabitGroupDao(),
         habitGroupMemberDao: FakeHabitGroupMemberDao = FakeHabitGroupMemberDao(),
         messageTemplateDao: FakeMessageTemplateDao = FakeMessageTemplateDao(),
+        settingDao: FakeSettingDao = FakeSettingDao(),
     ) = GateRepository(
         appRuleDao = appRuleDao,
         appRuleRequirementDao = requirementDao,
@@ -45,6 +47,7 @@ class GateRepositoryTest {
         habitCheckDao = habitCheckDao,
         actionCheckDao = actionCheckDao,
         messageTemplateDao = messageTemplateDao,
+        settingDao = settingDao,
         clock = clock(),
         transaction = TransactionRunner { block -> block() },
     )
@@ -225,11 +228,12 @@ class GateRepositoryTest {
     }
 
     @Test
-    fun bypass_isLoggedButDoesNotUnlockTheDay() = runBlocking {
+    fun bypass_unlocksForConfiguredBypassDuration() = runBlocking {
         val goals = FakeGoalDao()
         val habits = FakeHabitDao()
         val bypasses = FakeBypassEventDao()
         val events = FakeGateEventDao()
+        val settings = FakeSettingDao()
         val habitId = habits.insert(HabitEntity(name = "Stretch", section = "morning", createdAt = 1))
         val habit = habits.byId(habitId)!!
         val repository = repository(
@@ -237,15 +241,90 @@ class GateRepositoryTest {
             habitDao = habits,
             gateEventDao = events,
             bypassEventDao = bypasses,
+            settingDao = settings,
         )
         val ruleId = repository.createRule("com.x", "X", listOf(habitOption(habit)))
+        repository.setBypassDurationMinutes(3)
 
-        repository.logBypass(ruleId)
-
+        val expiry = repository.logBypass(ruleId)
         val session = repository.ensureSession(ruleId)!!
-        assertFalse(session.unlocked)
+        assertTrue(session.unlocked)
+        assertEquals(expiry, session.expiryAt)
         assertEquals(1, bypasses.events.size)
         assertEquals("bypassed", events.events.last().eventType)
+
+        nowMillis += 3 * 60_000L
+        val expired = repository.ensureSession(ruleId)!!
+        assertFalse(expired.unlocked)
+        assertEquals("bypassed", events.events.last().eventType)
+    }
+
+    @Test
+    fun bypass_durationSettingValidatesAndDefaults() = runBlocking {
+        val settings = FakeSettingDao()
+        val repository = repository(settingDao = settings)
+
+        assertEquals(GateRepository.DEFAULT_BYPASS_DURATION_MINUTES, repository.bypassDurationMinutes())
+
+        repository.setBypassDurationMinutes(15)
+        assertEquals(15, repository.bypassDurationMinutes())
+
+        try {
+            repository.setBypassDurationMinutes(0)
+            fail("Expected invalid duration to be rejected")
+        } catch (expected: IllegalArgumentException) {
+        }
+    }
+
+    @Test
+    fun bypass_quotaIsGlobalPerDayAndResetsNextLogicalDay() = runBlocking {
+        val habits = FakeHabitDao()
+        val bypasses = FakeBypassEventDao()
+        val settings = FakeSettingDao()
+        val habitId = habits.insert(HabitEntity(name = "Stretch", section = "morning", createdAt = 1))
+        val habit = habits.byId(habitId)!!
+        val repository = repository(
+            habitDao = habits,
+            bypassEventDao = bypasses,
+            settingDao = settings,
+        )
+        val firstRule = repository.createRule("com.x", "X", listOf(habitOption(habit)))
+        val secondRule = repository.createRule("com.y", "Y", listOf(habitOption(habit)))
+
+        assertEquals(GateRepository.DEFAULT_BYPASS_MAX_PER_DAY, repository.bypassMaxPerDay())
+        repository.setBypassMaxPerDay(2)
+        assertEquals(2, repository.bypassMaxPerDay())
+
+        assertTrue(repository.logBypass(firstRule) != null)
+        assertTrue(repository.logBypass(secondRule) != null)
+        assertNull(repository.logBypass(firstRule))
+        assertEquals(2, bypasses.events.size)
+
+        val exhausted = repository.ensureSession(firstRule)!!
+        assertEquals(0, exhausted.bypassAttemptsRemaining)
+        assertEquals(2, exhausted.bypassAttemptsLimit)
+
+        nowMillis = date.plusDays(1).atTime(12, 0)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val nextDay = repository.ensureSession(firstRule)!!
+        assertEquals(2, nextDay.bypassAttemptsRemaining)
+        assertTrue(repository.logBypass(firstRule) != null)
+    }
+
+    @Test
+    fun bypass_attemptsSettingValidatesAndDefaults() = runBlocking {
+        val repository = repository(settingDao = FakeSettingDao())
+
+        assertEquals(GateRepository.DEFAULT_BYPASS_MAX_PER_DAY, repository.bypassMaxPerDay())
+
+        repository.setBypassMaxPerDay(0)
+        assertEquals(0, repository.bypassMaxPerDay())
+
+        try {
+            repository.setBypassMaxPerDay(GateRepository.MAX_BYPASS_MAX_PER_DAY + 1)
+            fail("Expected invalid attempts to be rejected")
+        } catch (expected: IllegalArgumentException) {
+        }
     }
 
     @Test
@@ -266,6 +345,7 @@ class GateRepositoryTest {
         val ruleId = repository.createRule("com.x", "X", listOf(habitOption(habit)))
 
         repository.logBypass(ruleId)
+        nowMillis += GateRepository.DEFAULT_BYPASS_DURATION_MINUTES * 60_000L
 
         val session = repository.ensureSession(ruleId)!!
         assertTrue(session.unlocked)

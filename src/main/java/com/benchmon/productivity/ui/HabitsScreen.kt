@@ -36,11 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.benchmon.productivity.data.HeatmapRepository
 import com.benchmon.productivity.data.TodayRepository
 import com.benchmon.productivity.domain.HabitItem
 import com.benchmon.productivity.domain.HabitSchedule
 import com.benchmon.productivity.domain.HabitSection
 import com.benchmon.productivity.domain.HabitsModel
+import com.benchmon.productivity.domain.HeatmapModel
 import com.benchmon.productivity.domain.RoutineSummary
 import kotlinx.coroutines.launch
 
@@ -58,9 +60,14 @@ private val SCHEDULE_DAYS = listOf(
 )
 
 @Composable
-fun HabitsScreen(repository: TodayRepository, modifier: Modifier = Modifier) {
+fun HabitsScreen(
+    repository: TodayRepository,
+    heatmapRepository: HeatmapRepository,
+    modifier: Modifier = Modifier,
+) {
     var model by remember { mutableStateOf<HabitsModel?>(null) }
     var routines by remember { mutableStateOf<List<RoutineSummary>>(emptyList()) }
+    var heatmap by remember { mutableStateOf<HeatmapModel?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var editorFor by remember { mutableStateOf<HabitItem?>(null) }
     var showRoutineEditor by remember { mutableStateOf(false) }
@@ -70,6 +77,7 @@ fun HabitsScreen(repository: TodayRepository, modifier: Modifier = Modifier) {
     suspend fun refresh() {
         model = repository.loadHabits()
         routines = repository.loadRoutines()
+        heatmap = heatmapRepository.loadHabitsHeatmap()
     }
 
     LaunchedEffect(Unit) { refresh() }
@@ -101,6 +109,16 @@ fun HabitsScreen(repository: TodayRepository, modifier: Modifier = Modifier) {
                         showEditor = true
                     },
                 ) { Text("New habit") }
+            }
+        }
+        heatmap?.let { history ->
+            item {
+                HeatmapCard(
+                    title = "Habit history",
+                    subtitle = "Last 52 weeks · shade by % of habits completed",
+                    model = history,
+                    unitLabel = "habits",
+                )
             }
         }
         items(current.sections, key = { it.section }) { section ->

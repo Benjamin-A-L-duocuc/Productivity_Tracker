@@ -24,6 +24,7 @@ class GateRepository(
     private val habitCheckDao: HabitCheckDao,
     private val actionCheckDao: ActionCheckDao,
     private val messageTemplateDao: MessageTemplateDao,
+    private val settingDao: SettingDao,
     private val clock: Clock,
     private val transaction: TransactionRunner,
 ) {
@@ -204,6 +205,13 @@ class GateRepository(
         val date = clock.logicalDate()
         val evaluation = evaluateRule(rule, date)
         val message = messageTemplateDao.activeFor("bypass_screen")?.body
+
+        val now = clock.nowMillis()
+        val start = clock.logicalDayStart(date)
+        val end = clock.logicalDayStart(date.plusDays(1)) - 1
+        val bypassLimit = readBypassMaxPerDay()
+        val bypassRemaining = (bypassLimit - bypassEventDao.countBetween(start, end))
+            .coerceAtLeast(0)
         if (!rule.enabled) {
             return@withContext GateSession(
                 unlocked = true,
@@ -211,12 +219,11 @@ class GateRepository(
                 expiryAt = null,
                 evaluation = evaluation,
                 message = message,
+                bypassAttemptsRemaining = bypassRemaining,
+                bypassAttemptsLimit = bypassLimit,
             )
         }
 
-        val now = clock.nowMillis()
-        val start = clock.logicalDayStart(date)
-        val end = clock.logicalDayStart(date.plusDays(1)) - 1
         val expiry = GateSchedule.expiryAt(
             unlockUntil = rule.unlockUntil,
             relockAt = rule.relockAt,
@@ -234,6 +241,8 @@ class GateRepository(
                         expiryAt = expiry,
                         evaluation = evaluation,
                         message = message,
+                        bypassAttemptsRemaining = bypassRemaining,
+                        bypassAttemptsLimit = bypassLimit,
                     )
                 }
                 gateEventDao.insert(
@@ -245,6 +254,8 @@ class GateRepository(
                     expiryAt = expiry,
                     evaluation = evaluation,
                     message = message,
+                    bypassAttemptsRemaining = bypassRemaining,
+                    bypassAttemptsLimit = bypassLimit,
                 )
             }
 
@@ -254,7 +265,25 @@ class GateRepository(
                 expiryAt = expiry,
                 evaluation = evaluation,
                 message = message,
+                bypassAttemptsRemaining = bypassRemaining,
+                bypassAttemptsLimit = bypassLimit,
             )
+
+            "bypassed" -> {
+                val bypassExpiry = bypassEventDao.latestBetween(rule.id, start, end)
+                    ?.let { it.occurredAt + readBypassDurationMinutes() * 60_000L }
+                if (bypassExpiry != null && now < bypassExpiry) {
+                    return@withContext GateSession(
+                        unlocked = true,
+                        lockedForDay = false,
+                        expiryAt = bypassExpiry,
+                        evaluation = evaluation,
+                        message = message,
+                        bypassAttemptsRemaining = bypassRemaining,
+                        bypassAttemptsLimit = bypassLimit,
+                    )
+                }
+            }
         }
 
         if (evaluation.allSatisfied) {
@@ -268,6 +297,8 @@ class GateRepository(
                     expiryAt = expiry,
                     evaluation = evaluation,
                     message = message,
+                    bypassAttemptsRemaining = bypassRemaining,
+                    bypassAttemptsLimit = bypassLimit,
                 )
             } else {
                 GateSession(
@@ -276,6 +307,8 @@ class GateRepository(
                     expiryAt = expiry,
                     evaluation = evaluation,
                     message = message,
+                    bypassAttemptsRemaining = bypassRemaining,
+                    bypassAttemptsLimit = bypassLimit,
                 )
             }
         } else {
@@ -285,19 +318,68 @@ class GateRepository(
                 expiryAt = null,
                 evaluation = evaluation,
                 message = message,
+                bypassAttemptsRemaining = bypassRemaining,
+                bypassAttemptsLimit = bypassLimit,
             )
         }
     }
 
-    suspend fun logBypass(ruleId: Long) = withContext(Dispatchers.IO) {
+    suspend fun logBypass(ruleId: Long): Long? = withContext(Dispatchers.IO) {
         val now = clock.nowMillis()
+        val date = clock.logicalDate()
+        val start = clock.logicalDayStart(date)
+        val end = clock.logicalDayStart(date.plusDays(1)) - 1
+        val limit = readBypassMaxPerDay()
+        val durationMs = readBypassDurationMinutes() * 60_000L
+        var expiry: Long? = null
         transaction.run {
+            if (bypassEventDao.countBetween(start, end) >= limit) return@run
             bypassEventDao.insert(BypassEventEntity(appRuleId = ruleId, occurredAt = now))
             gateEventDao.insert(
                 GateEventEntity(appRuleId = ruleId, eventType = "bypassed", occurredAt = now),
             )
+            expiry = now + durationMs
         }
+        expiry
     }
+
+    suspend fun bypassDurationMinutes(): Int = withContext(Dispatchers.IO) {
+        readBypassDurationMinutes()
+    }
+
+    suspend fun setBypassDurationMinutes(minutes: Int) = withContext(Dispatchers.IO) {
+        require(minutes in MIN_BYPASS_DURATION_MINUTES..MAX_BYPASS_DURATION_MINUTES) {
+            "Bypass duration must be between " +
+                "$MIN_BYPASS_DURATION_MINUTES and $MAX_BYPASS_DURATION_MINUTES minutes"
+        }
+        settingDao.put(SettingEntity(BYPASS_DURATION_KEY, minutes.toString()))
+    }
+
+    suspend fun bypassMaxPerDay(): Int = withContext(Dispatchers.IO) {
+        readBypassMaxPerDay()
+    }
+
+    suspend fun setBypassMaxPerDay(attempts: Int) = withContext(Dispatchers.IO) {
+        require(attempts in MIN_BYPASS_MAX_PER_DAY..MAX_BYPASS_MAX_PER_DAY) {
+            "Bypass attempts per day must be between " +
+                "$MIN_BYPASS_MAX_PER_DAY and $MAX_BYPASS_MAX_PER_DAY"
+        }
+        settingDao.put(SettingEntity(BYPASS_MAX_PER_DAY_KEY, attempts.toString()))
+    }
+
+    private suspend fun readBypassDurationMinutes(): Int =
+        settingDao.get(BYPASS_DURATION_KEY)
+            ?.trim()
+            ?.toIntOrNull()
+            ?.coerceIn(MIN_BYPASS_DURATION_MINUTES, MAX_BYPASS_DURATION_MINUTES)
+            ?: DEFAULT_BYPASS_DURATION_MINUTES
+
+    private suspend fun readBypassMaxPerDay(): Int =
+        settingDao.get(BYPASS_MAX_PER_DAY_KEY)
+            ?.trim()
+            ?.toIntOrNull()
+            ?.coerceIn(MIN_BYPASS_MAX_PER_DAY, MAX_BYPASS_MAX_PER_DAY)
+            ?: DEFAULT_BYPASS_MAX_PER_DAY
 
     private suspend fun evaluateRule(
         rule: AppRuleEntity,
@@ -538,5 +620,17 @@ class GateRepository(
         1L -> "morning"
         2L -> "night"
         else -> null
+    }
+
+    companion object {
+        const val BYPASS_DURATION_KEY = "bypass_duration_minutes"
+        const val DEFAULT_BYPASS_DURATION_MINUTES = 10
+        const val MIN_BYPASS_DURATION_MINUTES = 1
+        const val MAX_BYPASS_DURATION_MINUTES = 120
+
+        const val BYPASS_MAX_PER_DAY_KEY = "bypass_max_per_day"
+        const val DEFAULT_BYPASS_MAX_PER_DAY = 3
+        const val MIN_BYPASS_MAX_PER_DAY = 0
+        const val MAX_BYPASS_MAX_PER_DAY = 20
     }
 }

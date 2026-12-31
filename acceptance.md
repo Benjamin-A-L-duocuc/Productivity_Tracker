@@ -158,10 +158,60 @@ Scenario: 5 taps required
   When I tap a 5th time
   Then the app unlocks immediately, bypass_event is logged, no UI is shown
 
+Scenario: Bypass lasts for configured duration
+  Given emergency bypass, default 10 minutes
+  When I unlock via bypass and switch tabs or return to the app
+  Then the app stays unlocked and no extra bypass_event is logged
+  When the configured duration expires and requirements are still missing
+  Then the gate returns silently without gate_event(relocked)
+
+Scenario: Bypass duration is configurable
+  Given Settings → Gate rules
+  When I change the bypass duration to 25 minutes
+  Then new bypasses last 25 minutes
+  And values outside 1–120 are rejected
+
+Scenario: Overlay shows bypass attempts left
+  Given the global daily bypass quota is 3 and 1 bypass was used today
+  When the overlay appears on any gated app
+  Then it shows that 2 of 3 attempts are left today
+
+Scenario: Bypass quota is shared and enforced
+  Given the global daily bypass quota is 3
+  When 3 bypasses are used across any gated apps today
+  Then further 5-tap bypasses do nothing and the gate stays locked
+  And the overlay shows no attempts left today
+  When the logical day resets
+  Then the attempts available return to 3
+
+Scenario: Bypass attempts setting is configurable
+  Given Settings → Gate rules
+  When I change attempts per day to 5
+  Then the quota is 5 for all gated apps
+  And values outside 0–20 are rejected
+
 Scenario: Bypass not surfaced
   Given N bypass events this week
   When I open the weekly review
   Then bypass events are not shown
+
+## Calendar heatmaps
+
+Scenario: Today heatmap reflects action checks
+  Given visible actions under active and free-time goals today
+  When I check 3 of 5 actions
+  Then today's cell shows 60% in the 50–74% bucket
+  And tapping it shows "3/5 actions (60%)"
+
+Scenario: Habits heatmap excludes archived and not-due habits
+  Given 2 due active habits, 1 archived habit, and 1 habit not scheduled today
+  When I open the Habits tab
+  Then today's cell total is 2
+  And checking 1 due habit shows 50% in the 50–74% bucket
+
+Scenario: Future days are blank
+  Given the 52-week heatmap ends today
+  Then cells after today have no shade and no counts
 
 ## Re-entry
 

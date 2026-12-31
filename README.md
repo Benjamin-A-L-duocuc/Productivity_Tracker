@@ -10,6 +10,7 @@ Everything is stored on the device. The app has **no internet permission**.
 - A single **Big 3 card** containing the three active goals, ordered by priority.
 - Each goal shows a weight out of 10 with an accent that scales with its importance.
 - Check off actions directly from Today.
+- A 52-week calendar heatmap shades each day by the percentage of actions completed.
 - Morning and night habit progress, free-time goals, and self-messages sit below the Big 3 in quieter, narrower cards.
 
 ### Goals
@@ -20,6 +21,7 @@ Everything is stored on the device. The app has **no internet permission**.
 
 ### Habits and routines
 - Morning, night, and other habits with daily check-offs.
+- A 52-week calendar heatmap shading each day by the percentage of due habits completed.
 - Custom routines (groups of habits).
 - Morning and night sections are also available as built-in routines in gate rules.
 
@@ -27,7 +29,7 @@ Everything is stored on the device. The app has **no internet permission**.
 - Put a gate on any launchable app.
 - Requirements can be a single habit, a routine (morning, night, or custom), or an action under an active Big 3 goal.
 - A full-screen accessibility overlay lists what is still missing.
-- **Emergency bypass**: five taps on the top-left dot unlock the app silently — for that visit only. Leaving and re-entering the app brings the gate back.
+- **Emergency bypass**: five taps on the top-left dot unlock the app silently for a configurable window (default 10 minutes, 1–120 in Settings) using a shared daily quota of attempts across all gated apps (default 3 per day, 0–20 in Settings). The overlay shows attempts left today; at 0 the bypass does nothing. When the window expires, requirements are checked again; tab switches and system gestures do not re-lock it early.
 - Optional unlock/relock times and daily re-lock.
 
 ### Review and recovery
@@ -102,4 +104,4 @@ The build fails if the merged manifest declares `android.permission.INTERNET` or
 
 ## Tests
 
-75 unit tests cover goal rules, gate evaluation, bypass behavior, schedules, time windows, weekly review, notifications, and backup round-trips.
+90 unit tests cover goal rules, gate evaluation, timed and quota-limited bypass behavior, heatmaps, schedules, time windows, weekly review, notifications, and backup round-trips.
